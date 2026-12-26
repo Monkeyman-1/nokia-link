@@ -3,7 +3,7 @@ package link;
 import javax.microedition.lcdui.Display;
 import javax.microedition.midlet.MIDlet;
 
-public class LinkTest extends MIDlet {
+public class App extends MIDlet {
     private Phone phone;
 
     protected void startApp() {

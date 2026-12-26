@@ -12,7 +12,7 @@ import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import java.util.Locale;
 
-/** Watches WhatsApp's call notifications. It ignores every other notification. */
+/** Sees the A17's notifications. Follows WhatsApp calls itself, and hands messages to Notes. */
 public class Calls extends NotificationListenerService {
     static final String WHATSAPP = "com.whatsapp";
     /** Between ringing and talking, WhatsApp may have no notification for a moment. */
@@ -30,14 +30,22 @@ public class Calls extends NotificationListenerService {
 
     @Override public void onListenerConnected() {
         StatusBarNotification[] all = getActiveNotifications();
-        if (all != null) for (StatusBarNotification n : all) onNotificationPosted(n);
+        if (all != null) for (StatusBarNotification n : all) seen(n, false);
     }
 
     @Override public void onNotificationPosted(StatusBarNotification n) {
-        if (WHATSAPP.equals(n.getPackageName())) posted(this, n.getKey(), n.getNotification());
+        seen(n, true);
     }
 
-    @Override public void onNotificationRemoved(StatusBarNotification n) { removed(n.getKey()); }
+    private void seen(StatusBarNotification n, boolean live) {
+        if (WHATSAPP.equals(n.getPackageName())) posted(this, n.getKey(), n.getNotification());
+        Notes.posted(this, n.getKey(), n.getPackageName(), n.getPostTime(), n.getNotification(), live);
+    }
+
+    @Override public void onNotificationRemoved(StatusBarNotification n) {
+        removed(n.getKey());
+        Notes.removed(n.getKey());
+    }
 
     static void posted(Context c, String key, Notification n) {
         PendingIntent[] b = buttons(n);

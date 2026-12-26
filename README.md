@@ -1,7 +1,11 @@
 # A17 Link
 
-Two small apps that link a Nokia 6303i classic to a Samsung Galaxy A17 over Bluetooth. This is the
-connection test: messages, a pretend call, WhatsApp call keys, speech to text and "find my phone".
+Two small apps that make a Nokia 6303i classic a companion for a Samsung Galaxy A17, over Bluetooth:
+
+- Keys 1 to 9 talk to Claude, each with its own conversation. The A17 turns speech into words and asks Claude
+  with a key that its owner types in. The key and the conversations stay on the A17.
+- Messages from the A17, with typed and saved replies. WhatsApp calls ring on the Nokia.
+- Find my A17, and photos from the Nokia's camera sent to the A17.
 
 - `nokia/` is the Nokia app (Java ME). `android/` is the A17 app. `Wire.java` is the same file in both.
 - `download/` holds the newest built apps. The A17 app looks at `download/update.json` for updates.
@@ -21,7 +25,7 @@ To release, raise `V` and `CODE` in `build.sh` (and `NOKIA` if the Nokia app cha
 
 ## Tests
 
-- `test/run-link.sh`, and the same with `silent` or `reverse`, runs the real Nokia app in an emulator
+- `test/run-link.sh`, and the same with `calls`, `messages`, `camera`, `exit`, `silent` or `reverse`, runs the real Nokia app in an emulator
   against the A17's link code, over emulated Bluetooth. Run them one at a time.
 - `test/droid/run.sh` runs the A17 app in a simulated Android 16. Its `lib/` comes from
   `mvn dependency:copy-dependencies -DoutputDirectory=lib` in that folder. `stubs/` stands in for two

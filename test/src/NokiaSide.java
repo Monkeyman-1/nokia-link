@@ -16,7 +16,7 @@ public class NokiaSide {
             Object impl = Class.forName("com.intel.bluetooth.BlueCoveImpl").getMethod("instance").invoke(null);
             m.invoke(null, stack.invoke(impl), 0x0B1000000000L, "A17", true);
         }
-        org.microemu.app.Main.main(new String[] {"--resizableDevice", "240", "320", "link.LinkTest"});
+        org.microemu.app.Main.main(new String[] {"--resizableDevice", "240", "320", "link.App"});
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
         for (String l; (l = in.readLine()) != null; ) {
             String[] p = l.split(" ");
@@ -35,6 +35,13 @@ public class NokiaSide {
                 call(m, "destroyApp", new Class[] {boolean.class}, true);
                 continue;
             }
+            if (p[0].equals("type")) { // Fills in the phone's own text screen and presses Send.
+                ((TextBox) d).setString(l.substring(5));
+                Object m = org.microemu.MIDletBridge.getCurrentMIDlet();
+                Object screen = field(field(m, "phone"), "screen");
+                call(screen, "commandAction", new Class[] {Command.class, Displayable.class}, field(screen, "send"), d);
+                continue;
+            }
             if (p[0].equals("key")) call(d, "keyPressed", new Class[] {int.class}, Integer.parseInt(p[1]));
             if (p[0].equals("shot")) {
                 Image im = Image.createImage(240, 320);
@@ -46,6 +53,11 @@ public class NokiaSide {
                 javax.imageio.ImageIO.write(b, "png", new File("test/out/" + p[1] + ".png"));
             }
         }
+    }
+    static Object field(Object o, String name) throws Exception {
+        Field f = o.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(o);
     }
     static void call(Object o, String name, Class[] t, Object... v) throws Exception {
         Method m = o.getClass().getDeclaredMethod(name, t);

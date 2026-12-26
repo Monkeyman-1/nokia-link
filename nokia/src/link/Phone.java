@@ -21,15 +21,16 @@ import javax.microedition.lcdui.Display;
 import javax.microedition.media.Manager;
 import javax.microedition.media.Player;
 import javax.microedition.media.control.RecordControl;
+import javax.microedition.media.control.VideoControl;
 import javax.microedition.rms.RecordStore;
 
 /** Keeps the link to the A17 alive and passes things between it and the screen. */
 final class Phone implements Runnable, DiscoveryListener {
-    static final int RECORD_MS = 10000;
+    static final int RECORD_MS = 30000;
     private static final int PING_MS = 5000;
     private static final int DEAD_MS = 20000;
 
-    final LinkTest app;
+    final App app;
     final Screen screen;
     private final Display display;
 
@@ -53,10 +54,10 @@ final class Phone implements Runnable, DiscoveryListener {
     private String address;
     private Player ringer;
 
-    Phone(LinkTest app) {
+    Phone(App app) {
         this.app = app;
         display = Display.getDisplay(app);
-        screen = new Screen(this);
+        screen = new Screen(this, display);
     }
 
     void start() {
@@ -70,6 +71,7 @@ final class Phone implements Runnable, DiscoveryListener {
 
     void stop() {
         running = false;
+        closeCamera();
         silence();
         close();
     }
@@ -171,6 +173,7 @@ final class Phone implements Runnable, DiscoveryListener {
             links++;
             if (address != null) save(ADDRESS, address);
             say("Linked to the A17");
+            screen.linked();
             handle(first);
             while (running) handle(Wire.read(i));
         } catch (IOException e) {
@@ -193,8 +196,29 @@ final class Phone implements Runnable, DiscoveryListener {
         lastHeard = System.currentTimeMillis();
         switch (w.type) {
             case Wire.MESSAGE:
-                alert(600);
-                screen.message(w.first(), string(w.rest()));
+                screen.notice(w.first(), string(w.rest()));
+                break;
+            case Wire.CONFIG:
+                save(CONFIG, w.text());
+                screen.config(w.text());
+                break;
+            case Wire.STATUS:
+                screen.battery(Wire.number(w.text(), -1));
+                break;
+            case Wire.NOTE:
+                screen.note(Wire.split(w.text(), 7));
+                break;
+            case Wire.NOTE_GONE:
+                screen.noteGone(w.text());
+                break;
+            case Wire.HEARD:
+            case Wire.SAID:
+            case Wire.TROUBLE:
+                String[] f = Wire.split(w.text(), 2);
+                screen.answer(w.type, Wire.number(f[0], 0), f[1]);
+                break;
+            case Wire.SOUND:
+                play(w.first(), w.rest());
                 break;
             case Wire.CALL:
                 screen.call(w.text());
@@ -231,7 +255,7 @@ final class Phone implements Runnable, DiscoveryListener {
             longest = Math.max(longest, System.currentTimeMillis() - since);
             if (running) drops++;
             silence();
-            screen.callEnded();
+            screen.linkEnded();
         }
         screen.repaint();
     }
@@ -280,9 +304,11 @@ final class Phone implements Runnable, DiscoveryListener {
     }
 
     /** Sends from its own thread, so that a key press never freezes the screen. */
-    void sendLater(final int type) {
+    void sendLater(int type) { sendLater(type, ""); }
+
+    void sendLater(final int type, final String text) {
         new Thread(new Runnable() {
-            public void run() { send(type, new byte[0]); }
+            public void run() { send(type, Wire.text(text)); }
         }).start();
     }
 
@@ -410,7 +436,7 @@ final class Phone implements Runnable, DiscoveryListener {
 
     // ---- Sound, light and buzz ----
 
-    private void alert(int ms) {
+    void alert(int ms) {
         display.vibrate(ms);
         display.flashBacklight(ms * 2);
         try {
@@ -457,22 +483,63 @@ final class Phone implements Runnable, DiscoveryListener {
 
     private volatile boolean cutShort;
 
+    private volatile boolean dropped;
+    private volatile boolean recording;
+
     void finishRecording() { cutShort = true; }
 
-    /** Clear means WAV: bigger and slower to send than AMR, but nothing is squeezed out of it. */
-    void record(final boolean clear) {
+    void dropRecording() {
+        dropped = true;
+        cutShort = true;
+    }
+
+    /** Records a question for the project on this key and sends it. False if the last one is still finishing. */
+    synchronized boolean record(final int key) {
+        if (recording) return false;
+        recording = true;
         cutShort = false;
+        dropped = false;
+        hush();
         new Thread(new Runnable() {
-            public void run() { recordNow(clear ? CLEAR : SMALL); }
+            public void run() {
+                try {
+                    recordNow(key);
+                } finally {
+                    recording = false;
+                }
+            }
         }).start();
+        return true;
+    }
+
+    // ---- Playing an answer ----
+
+    private Player voice;
+
+    private void play(String kind, byte[] sound) {
+        hush();
+        if (!screen.wantsSound()) return;
+        synchronized (this) {
+            try {
+                voice = Manager.createPlayer(new java.io.ByteArrayInputStream(sound), kind);
+                voice.start();
+            } catch (Throwable e) {
+                voice = null;
+                screen.notice("Reading aloud", "This phone can't play the sound: " + message(e));
+            }
+        }
+    }
+
+    synchronized void hush() {
+        if (voice != null) voice.close();
+        voice = null;
     }
 
     private static final String[] SMALL = {"capture://audio?encoding=audio/amr", "capture://audio?encoding=amr",
         "capture://audio", "capture://audio?encoding=pcm&rate=8000&bits=16&channels=1"};
-    private static final String[] CLEAR = {"capture://audio?encoding=audio/wav&rate=16000&bits=16&channels=1",
-        "capture://audio?encoding=audio/wav&rate=8000&bits=16&channels=1", "capture://audio?encoding=audio/wav"};
 
-    private void recordNow(String[] ways) {
+    private void recordNow(int key) {
+        String[] ways = SMALL;
         String why = "";
         for (int i = 0; i < ways.length; i++) {
             Player p = null;
@@ -496,12 +563,14 @@ final class Phone implements Runnable, DiscoveryListener {
                 p = null;
                 byte[] data = sound.toByteArray();
                 if (data.length == 0) throw new IOException("empty recording");
-                screen.reply("Sending " + (data.length / 1024 + 1) + " KB");
-                boolean sent = send(Wire.VOICE, Wire.pair(kind + "|" + ways[i], data));
-                screen.reply(sent ? "Sent. Waiting for the A17" : "The link dropped before it was sent");
+                if (dropped) return;
+                screen.sending(key);
+                if (!send(Wire.TALK, Wire.pair(Wire.fields(new String[] {"" + key, kind}), data))) {
+                    screen.answer(Wire.TROUBLE, key, "The link dropped before it was sent.");
+                }
                 return;
             } catch (SecurityException e) {
-                screen.reply("Recording was not allowed");
+                screen.answer(Wire.TROUBLE, key, "Recording was not allowed.");
                 return;
             } catch (Throwable e) {
                 why = e.toString();
@@ -509,7 +578,131 @@ final class Phone implements Runnable, DiscoveryListener {
                 if (p != null) p.close();
             }
         }
-        screen.reply("Can't record: " + why);
+        screen.answer(Wire.TROUBLE, key, "The Nokia can't record: " + why);
+    }
+
+    // ---- Camera ----
+
+    private volatile Player camera;
+    private volatile VideoControl lens;
+    private volatile boolean live;
+    private volatile boolean snapping;
+    private String cameraWay = "";
+
+    /** Opens the viewfinder on the Nokia's own screen. */
+    void openCamera(final int x, final int y, final int w, final int h) {
+        new Thread(new Runnable() {
+            public void run() { openCameraNow(x, y, w, h); }
+        }).start();
+    }
+
+    private synchronized void openCameraNow(int x, int y, int w, int h) {
+        closeCamera();
+        String[] ways = {"capture://image", "capture://video", "capture://devcam0"};
+        String why = "";
+        for (int i = 0; i < ways.length; i++) {
+            Player p = null;
+            try {
+                p = Manager.createPlayer(ways[i]);
+                p.realize();
+                VideoControl v = (VideoControl) p.getControl("VideoControl");
+                if (v == null) throw new IOException("no picture");
+                v.initDisplayMode(VideoControl.USE_DIRECT_VIDEO, screen);
+                try {
+                    v.setDisplayLocation(x, y);
+                    v.setDisplaySize(w, h);
+                } catch (Throwable e) {
+                    // It shows the size it likes.
+                }
+                v.setVisible(true);
+                p.start();
+                camera = p;
+                lens = v;
+                cameraWay = ways[i];
+                screen.camera("");
+                if (!screen.inCamera()) closeCamera();
+                return;
+            } catch (SecurityException e) {
+                if (p != null) p.close();
+                screen.camera("The camera was not allowed.");
+                return;
+            } catch (Throwable e) {
+                why += ways[i].substring(10) + ": " + message(e) + ". ";
+                if (p != null) p.close();
+            }
+        }
+        screen.camera("This phone won't open its camera for an app. " + why);
+    }
+
+    void closeCamera() {
+        live = false;
+        Player p = camera;
+        camera = null;
+        lens = null;
+        if (p != null) p.close();
+    }
+
+    boolean live() { return live; }
+
+    void stopLive() { live = false; }
+
+    /** Takes one photo, or small ones over and over. */
+    void snap(final boolean many) {
+        if (snapping || lens == null) return;
+        snapping = true;
+        live = many;
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    snapNow(many);
+                } finally {
+                    live = false;
+                    snapping = false;
+                }
+            }
+        }).start();
+    }
+
+    private static final String[] PHOTO = {"encoding=jpeg&width=640&height=480", "encoding=jpeg&width=480&height=640",
+        "encoding=jpeg&width=320&height=240", "encoding=jpeg", null};
+    private static final String[] TINY = {"encoding=jpeg&width=160&height=120", "encoding=jpeg&width=120&height=160",
+        "encoding=jpeg&width=320&height=240", "encoding=jpeg", null};
+
+    private void snapNow(boolean many) {
+        String[] ways = many ? TINY : PHOTO;
+        int at = 0;
+        String why = "";
+        screen.camera(many ? "Starting" : "Taking the photo");
+        for (int n = 1; at < ways.length; ) {
+            VideoControl v = lens;
+            if (v == null || (many && !live)) return;
+            try {
+                long began = System.currentTimeMillis();
+                byte[] picture = v.getSnapshot(ways[at]);
+                if (picture == null || picture.length == 0) throw new IOException("empty picture");
+                long took = System.currentTimeMillis() - began;
+                if (picture.length > Wire.MAX - 1000) throw new IOException("picture too big");
+                if (!many) screen.camera("Sending " + (picture.length / 1024 + 1) + " KB");
+                String how = cameraWay + " " + ways[at] + ", " + took + " ms, offers "
+                    + System.getProperty("video.snapshot.encodings");
+                if (!send(Wire.PHOTO, Wire.pair(Wire.fields(new String[] {many ? "live" : "photo", how}), picture))) {
+                    screen.camera("Not linked to your A17.");
+                    return;
+                }
+                if (!many) {
+                    screen.camera("Sent to your A17.");
+                    return;
+                }
+                screen.camera("Live, picture " + n++);
+            } catch (SecurityException e) {
+                screen.camera("The photo was not allowed.");
+                return;
+            } catch (Throwable e) {
+                why = message(e);
+                at++;
+            }
+        }
+        screen.camera("No photo: " + why);
     }
 
     // ---- Small things ----
@@ -538,7 +731,13 @@ final class Phone implements Runnable, DiscoveryListener {
         }
     }
 
-    private static final String ADDRESS = "a17v2", GOODBYE = "bye";
+    private static final String ADDRESS = "a17v2", GOODBYE = "bye", CONFIG = "config", CHOICES = "choices";
+
+    String config() { return load(CONFIG); }
+
+    String choices() { return load(CHOICES); }
+
+    void choices(String s) { save(CHOICES, s); }
 
     /** How the app last closed, to be read out by the A17. */
     private final String lastClose = String.valueOf(load(GOODBYE));
@@ -549,11 +748,11 @@ final class Phone implements Runnable, DiscoveryListener {
         try {
             RecordStore store = RecordStore.openRecordStore(name, false);
             try {
-                return new String(store.getRecord(1));
+                return string(store.getRecord(1));
             } finally {
                 store.closeRecordStore();
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return null;
         }
     }
@@ -561,7 +760,7 @@ final class Phone implements Runnable, DiscoveryListener {
     private static void save(String name, String s) {
         if (s.equals(load(name))) return;
         try {
-            byte[] b = s.getBytes();
+            byte[] b = Wire.text(s);
             RecordStore store = RecordStore.openRecordStore(name, true);
             try {
                 if (store.getNumRecords() == 0) store.addRecord(b, 0, b.length);

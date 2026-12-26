@@ -2,6 +2,7 @@ package uk.a17link.test;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothDevice;
 import android.companion.AssociationRequest;
 import android.companion.BluetoothDeviceFilter;
@@ -10,6 +11,7 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaPlayer;
@@ -20,9 +22,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -31,7 +36,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
-/** One page: set up the permissions, run the tests, share the results. */
+/** One page: set everything up, see how the link is doing, run the tests. */
 public class MainActivity extends Activity {
     private static final int DARK = 0xff020b24, PANEL = 0xff0d2350, INK = 0xffffffff,
         SOFT = 0xffc3dcf7, PALE = 0xffbfe0fb, INKDARK = 0xff04142f;
@@ -39,6 +44,11 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout page;
     private TextView state, longest, log;
+    private final Button[] keys = new Button[9];
+    private Button claude, model;
+    private TextView spent, photoText;
+    private ImageView photo;
+    private Bitmap shown;
     private Button allow, access, companion, battery, update, sendApp;
     private Update waiting;
     private boolean looking;
@@ -62,7 +72,7 @@ public class MainActivity extends Activity {
         });
         page.setPadding(dp(16), dp(16), dp(16), dp(24));
 
-        text("A17 Link test", 26, INK, true);
+        text("A17 Link", 26, INK, true);
         state = text("", 18, SOFT, false);
         longest = text("", 16, SOFT, false);
 
@@ -72,11 +82,34 @@ public class MainActivity extends Activity {
         heading("Set up");
         allow = button("1. Allow Bluetooth, sound and notifications", v -> askPermissions());
         companion = button("2. Choose the Nokia", v -> chooseNokia());
-        access = button("3. Allow it to see WhatsApp calls", v -> open(new Intent(
+        access = button("3. Allow it to see messages and calls", v -> open(new Intent(
             Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         battery = button("4. Keep the link awake", v -> open(new Intent(
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))));
         sendApp = button("5. Send the Nokia app by Bluetooth", v -> sendNokiaApp());
+
+        heading("Claude");
+        claude = button("Add your Claude key", v -> askClaudeKey());
+        model = button("", v -> chooseModel());
+        spent = text("", 15, SOFT, false);
+
+        heading("Keys 1 to 9");
+        for (int i = 1; i <= 9; i++) {
+            int key = i;
+            keys[i - 1] = button("", v -> editProject(key));
+        }
+
+        heading("Messages");
+        button("Change the saved replies", v -> editReplies());
+        button("Choose which apps reach the Nokia", v -> chooseApps());
+
+        heading("Nokia camera");
+        photoText = text("Open More, then Camera on the Nokia. Photos appear here and in the gallery.", 15, SOFT, false);
+        photo = new ImageView(this);
+        photo.setAdjustViewBounds(true);
+        photo.setVisibility(View.GONE);
+        photo.setContentDescription("The last picture from the Nokia");
+        page.addView(photo, room(8));
 
         heading("Tests");
         button("Send a message to the Nokia", v -> with(s -> s.message("Test message", "Hello from the A17")));
@@ -117,7 +150,7 @@ public class MainActivity extends Activity {
 
     private void tick() {
         refresh();
-        main.postDelayed(this::tick, 1000);
+        main.postDelayed(this::tick, shown == null ? 1000 : 300);
     }
 
     private void refresh() {
@@ -136,6 +169,21 @@ public class MainActivity extends Activity {
         done(sendApp, nokia.equals(Update.nokiaVersion(this)));
         if (!nokia.isEmpty() && !nokia.equals(Update.nokiaVersion(this))) {
             sendApp.setText("5. The Nokia has version " + nokia + ". Send it " + Update.nokiaVersion(this));
+        }
+        done(claude, !Setup.claudeKey(this).isEmpty());
+        model.setText("Model: " + Setup.MODEL_NAMES[Setup.model(this)]);
+        spent.setText(String.format(java.util.Locale.UK, "Spent from here so far: about $%.2f", Setup.spent(this)));
+        for (int i = 1; i <= 9; i++) {
+            String name = Setup.name(this, i);
+            keys[i - 1].setText(name.isEmpty() ? i + ". Empty" : i + ". " + name);
+            keys[i - 1].setTextColor(name.isEmpty() ? SOFT : INKDARK);
+            keys[i - 1].setBackground(panel(name.isEmpty() ? PANEL : PALE));
+        }
+        if (shown != Photos.last) {
+            shown = Photos.last;
+            photo.setImageBitmap(shown);
+            photo.setVisibility(View.VISIBLE);
+            photoText.setText(Photos.about);
         }
         String report = Results.report(this, now);
         if (!report.contentEquals(log.getText()) && !log.hasSelection()) log.setText(report);
@@ -218,6 +266,107 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---- Claude, keys and messages ----
+
+    private EditText field(LinearLayout to, String label, String value, int type) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        to.addView(t);
+        EditText e = new EditText(this);
+        e.setInputType(type);
+        e.setText(value);
+        t.setLabelFor(e.getId());
+        e.setContentDescription(label);
+        to.addView(e);
+        return e;
+    }
+
+    private LinearLayout form() {
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.VERTICAL);
+        f.setPadding(dp(24), dp(12), dp(24), 0);
+        return f;
+    }
+
+    private AlertDialog.Builder dialog(String title, View form, Runnable save) {
+        ScrollView s = new ScrollView(this);
+        s.addView(form);
+        return new AlertDialog.Builder(this).setTitle(title).setView(s).setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", (d, w) -> {
+                save.run();
+                if (LinkService.live != null) LinkService.live.tellSetup();
+                refresh();
+            });
+    }
+
+    private void askClaudeKey() {
+        LinearLayout f = form();
+        // Never shows a key that is already there.
+        EditText e = field(f, "Paste a key from platform.claude.com, under API keys. It stays on this phone.", "",
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        AlertDialog.Builder d = dialog("Claude key", f, () -> {
+            String k = e.getText().toString().trim();
+            if (k.isEmpty()) return;
+            if (!k.startsWith("sk-ant-")) toast("Claude keys start with sk-ant-. Please check it");
+            else Setup.claudeKey(this, k);
+        });
+        if (!Setup.claudeKey(this).isEmpty()) d.setNeutralButton("Remove the key", (x, w) -> {
+            Setup.claudeKey(this, "");
+            refresh();
+        });
+        d.show();
+    }
+
+    private void chooseModel() {
+        new AlertDialog.Builder(this).setTitle("Model").setSingleChoiceItems(Setup.MODEL_NAMES, Setup.model(this), (d, n) -> {
+            Setup.model(this, n);
+            d.dismiss();
+            refresh();
+        }).show();
+    }
+
+    private void editProject(int key) {
+        LinearLayout f = form();
+        int words = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+        EditText name = field(f, "Name on the Nokia", Setup.name(this, key), words);
+        int[] picture = {Setup.picture(this, key)};
+        Button pick = new Button(this);
+        pick.setAllCaps(false);
+        pick.setText("Picture: " + Setup.PICTURES[picture[0]]);
+        pick.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Picture")
+            .setSingleChoiceItems(Setup.PICTURES, picture[0], (d, n) -> {
+                picture[0] = n;
+                pick.setText("Picture: " + Setup.PICTURES[n]);
+                d.dismiss();
+            }).show());
+        f.addView(pick);
+        EditText about = field(f, "What Claude should know about it. You can paste your project's instructions here.",
+            Setup.about(this, key), words | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        dialog("Key " + key, f, () -> Setup.project(this, key, name.getText().toString(), picture[0],
+            about.getText().toString())).show();
+    }
+
+    private void editReplies() {
+        LinearLayout f = form();
+        EditText e = field(f, "One on each line. The first nine are on keys 1 to 9.", Setup.replies(this),
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        dialog("Saved replies", f, () -> Setup.replies(this, e.getText().toString())).show();
+    }
+
+    private void chooseApps() {
+        java.util.Map<String, String> apps = Notes.apps(this);
+        if (apps.isEmpty()) {
+            toast("Apps appear here after their first notification");
+            return;
+        }
+        String[] names = apps.keySet().toArray(new String[0]);
+        boolean[] on = new boolean[names.length];
+        for (int i = 0; i < names.length; i++) on[i] = Notes.on(this, apps.get(names[i]));
+        new AlertDialog.Builder(this).setTitle("Apps that reach the Nokia")
+            .setMultiChoiceItems(names, on, (d, n, yes) -> Notes.on(this, apps.get(names[n]), yes))
+            .setPositiveButton("Done", null).show();
+    }
+
     // ---- Updates ----
 
     private void checkForUpdate(boolean asked) {
@@ -290,7 +439,7 @@ public class MainActivity extends Activity {
         LinkService s = LinkService.live;
         if (s == null) toast("Press button 1 first");
         else if (recorded()) {
-            toast("Working on it. The answer appears under Results");
+            toast("Working on it. The words appear on the Nokia");
             s.hear(null, android.os.SystemClock.elapsedRealtime());
         }
     }

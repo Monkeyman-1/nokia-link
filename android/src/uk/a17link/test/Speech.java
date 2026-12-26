@@ -59,7 +59,7 @@ final class Speech {
                     + peak * 100 / 32768 + "%, too loud for " + tooLoud(pcm) + "% of the time, speech level " + level(pcm)
                     + ", language " + Locale.getDefault().toLanguageTag());
                 if (peak < 200) {
-                    main.post(() -> done.accept("The recording is silent"));
+                    main.post(() -> done.accept(SILENT));
                     return;
                 }
                 byte[] loud = louder(pcm, level(pcm));
@@ -78,16 +78,24 @@ final class Speech {
                     main.post(() -> each(parts, 0, "", progress, done));
                     return;
                 }
-                // All of it in one go, with short pauses, keeps the sentence together. Part by part loses
-                // nothing after a pause. Neither always wins, so take the one that heard more.
+                // All of it in one go, with short pauses, is quicker and keeps the sentence together. If that heard
+                // too few words for the time spoken, it stopped at a pause, so go through it part by part.
                 List<byte[]> whole = new ArrayList<>();
                 whole.add(padded(cut(loud, joined)));
-                main.post(() -> each(whole, 0, "", progress, one -> main.postDelayed(() ->
-                    each(parts, 0, "", x -> { }, many -> done.accept(fuller(one, many))), 300)));
+                main.post(() -> each(whole, 0, "", progress, one -> {
+                    if (enough(one, joined)) done.accept(one);
+                    else main.postDelayed(() -> each(parts, 0, "", x -> { }, many -> done.accept(fuller(one, many))), 300);
+                }));
             } catch (IOException | RuntimeException e) {
-                main.post(() -> done.accept("The A17 couldn't read the recording: " + e.getMessage()));
+                main.post(() -> done.accept(UNREADABLE + e.getMessage()));
             }
         }).start();
+    }
+
+    static boolean enough(String heard, List<int[]> stretches) {
+        int samples = 0;
+        for (int[] s : stretches) samples += s[1] - s[0];
+        return words(heard) >= 1.2 * samples / RATE;
     }
 
     static String fuller(String one, String many) {
@@ -97,8 +105,12 @@ final class Speech {
     private static int words(String s) { return FAILED.contains(s) ? 0 : s.trim().split("\\s+").length; }
 
     private static final String NOTHING = "No words were heard", NO_EARS = "No speech recognition on this A17",
-        NO_LUCK = "None of the A17's recognisers understood it";
-    private static final List<String> FAILED = java.util.Arrays.asList(NOTHING, NO_EARS, NO_LUCK);
+        NO_LUCK = "None of the A17's recognisers understood it", SILENT = "The recording is silent",
+        UNREADABLE = "The A17 couldn't read the recording: ";
+    private static final List<String> FAILED = java.util.Arrays.asList(NOTHING, NO_EARS, NO_LUCK, SILENT);
+
+    /** Whether this is a failure instead of what was said. */
+    static boolean failed(String s) { return FAILED.contains(s) || s.startsWith(UNREADABLE); }
 
     /** Recognisers stop at the first pause, so each part between pauses is recognised by itself. */
     private void each(List<byte[]> parts, int at, String soFar, Consumer<String> progress, Consumer<String> done) {
@@ -289,15 +301,36 @@ final class Speech {
         }
     }
 
-    static byte[] resample(byte[] in, int rate, int channels) {
+    static byte[] resample(byte[] in, int rate, int channels) { return resample(in, rate, channels, RATE); }
+
+    static byte[] resample(byte[] in, int rate, int channels, int to) {
+        if (to < rate) in = smooth(in, channels, rate / to);
         int n = in.length / 2 / channels;
-        int m = (int) ((long) n * RATE / rate);
+        int m = (int) ((long) n * to / rate);
         byte[] out = new byte[m * 2];
         for (int i = 0; i < m; i++) {
-            double at = (double) i * rate / RATE;
+            double at = (double) i * rate / to;
             int a = Math.min((int) at, n - 1), b = Math.min(a + 1, n - 1);
             double v = sample(in, a * channels) * (1 - (at - a)) + sample(in, b * channels) * (at - a);
             int s = (int) Math.round(v);
+            out[2 * i] = (byte) s;
+            out[2 * i + 1] = (byte) (s >> 8);
+        }
+        return out;
+    }
+
+    /** Averages neighbours, so that high notes don't turn into noise at a lower rate. */
+    private static byte[] smooth(byte[] in, int channels, int over) {
+        byte[] out = new byte[in.length];
+        int n = in.length / 2;
+        for (int i = 0; i < n; i++) {
+            int sum = 0, count = 0;
+            for (int k = i - over / 2 * channels; k <= i + over / 2 * channels; k += channels) {
+                if (k < 0 || k >= n) continue;
+                sum += sample(in, k);
+                count++;
+            }
+            int s = sum / count;
             out[2 * i] = (byte) s;
             out[2 * i + 1] = (byte) (s >> 8);
         }
@@ -361,7 +394,7 @@ final class Speech {
         Way w = ways.get(at);
         if (at > 0) progress.accept("Listening, try " + (at + 1) + " of " + ways.size());
         attempt(w, pcm, (words, trouble) -> {
-            Results.log(c, "Recogniser " + w.id() + ": " + (words != null ? "heard \"" + words + "\"" + trouble : trouble));
+            Results.log(c, "Recogniser " + w.id() + ": " + (words != null ? "heard " + words(words) + " words" + trouble : trouble));
             if (words != null) {
                 c.getSharedPreferences("speech", 0).edit().putString("best way", w.id()).apply();
                 done.accept(words, "");
@@ -463,7 +496,7 @@ final class Speech {
                 String heard = (segments + " " + partial[0]).trim();
                 once.accept(heard.isEmpty() ? null : heard, "no answer");
             },
-            8000 + (w.slow ? length : 0));
+            8000 + (w.slow ? length : length / 2));
         new Thread(() -> {
             try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
                 int step = RATE / 5; // a tenth of a second

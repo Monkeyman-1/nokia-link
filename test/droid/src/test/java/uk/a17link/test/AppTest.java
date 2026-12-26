@@ -238,4 +238,260 @@ public class AppTest {
         assertFalse(Shell.file(d, 7).exists());
         assertNull(Shell.pick(d, 9));
     }
+
+    // ---- Claude, against a small server that stands in for the real one ----
+
+    private final java.util.List<org.json.JSONObject> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final java.util.List<String> headers = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Answers with these in turn. Each starts with the status number. */
+    private com.sun.net.httpserver.HttpServer server(String... answers) throws Exception {
+        com.sun.net.httpserver.HttpServer s = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        s.createContext("/", x -> {
+            try {
+                asked.add(new org.json.JSONObject(new String(x.getRequestBody().readAllBytes(), "UTF-8")));
+            } catch (org.json.JSONException e) {
+                throw new java.io.IOException(e);
+            }
+            headers.add(x.getRequestHeaders().getFirst("x-api-key") + " " + x.getRequestHeaders().getFirst("anthropic-version")
+                + " " + x.getRequestHeaders().getFirst("anthropic-beta"));
+            String a = answers[Math.min(asked.size(), answers.length) - 1];
+            byte[] b = a.substring(4).getBytes("UTF-8");
+            x.sendResponseHeaders(Integer.parseInt(a.substring(0, 3)), b.length);
+            x.getResponseBody().write(b);
+            x.close();
+        });
+        s.start();
+        Claude.url = "http://127.0.0.1:" + s.getAddress().getPort() + "/v1/messages";
+        return s;
+    }
+    private static String said(String text) {
+        return "200 {\"content\":[{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"abc\"},{\"type\":\"text\",\"text\":\"" + text
+            + "\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":1000,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0,\"output_tokens\":100}}";
+    }
+    private Context ready() {
+        Context c = RuntimeEnvironment.getApplication();
+        Setup.claudeKey(c, "test-key");
+        Setup.project(c, 2, "Garden", 1, "Ten tomato plants.");
+        return c;
+    }
+    @Test public void keepsEachConversation() throws Exception {
+        Context c = ready();
+        com.sun.net.httpserver.HttpServer s = server(said("Water them."), said("Twice a day."), said("Hello."));
+        try {
+            Claude a = new Claude(c);
+            assertEquals("Water them.", a.ask(2, "What now?"));
+            assertEquals("Twice a day.", new Claude(c).ask(2, "How often?"));
+            assertEquals("Twice a day.", a.last(2));
+            assertEquals("Hello.", a.ask(3, "Hi"));
+            assertEquals("test-key 2026-10-21 server-side-fallback-2026-07-01", headers.get(0));
+            org.json.JSONObject second = asked.get(1);
+            assertEquals("claude-opus-5-6", second.getString("model"));
+            assertEquals("default", second.getString("fallbacks"));
+            assertEquals("low", second.getJSONObject("output_config").getString("effort"));
+            assertTrue(second.getString("system").contains("Garden") && second.getString("system").contains("Ten tomato plants."));
+            org.json.JSONArray m = second.getJSONArray("messages");
+            assertEquals(3, m.length());
+            // What Claude sent goes back exactly as it came.
+            assertEquals(new org.json.JSONObject(said("Water them.").substring(4)).getJSONArray("content").toString(),
+                m.getJSONObject(1).getJSONArray("content").toString());
+            assertEquals(1, asked.get(2).getJSONArray("messages").length());
+            assertEquals(3 * (1000 * 4 + 100 * 20) / 1e6, Setup.spent(c), 1e-6);
+            a.forget(2);
+            assertEquals("", a.last(2));
+        } finally { s.stop(0); }
+    }
+    @Test public void goesOnWithTheWordsWhenTheOldTurnsAreRefused() throws Exception {
+        Context c = ready();
+        com.sun.net.httpserver.HttpServer s = server(said("One."), "400 {\"error\":{\"type\":\"invalid_request_error\",\"message\":\"thinking\"}}", said("Two."));
+        try {
+            Claude a = new Claude(c);
+            a.ask(2, "First");
+            assertEquals("Two.", a.ask(2, "Second"));
+            org.json.JSONArray m = asked.get(2).getJSONArray("messages");
+            assertEquals(3, m.length());
+            assertFalse(m.toString().contains("thinking"));
+        } finally { s.stop(0); }
+    }
+    @Test public void explainsWhatWentWrong() throws Exception {
+        Context c = ready();
+        String[][] all = {{"401 {}", "didn't accept your key"}, {"402 {}", "credit has run out"}, {"429 {}", "Try again"}, {"529 {}", "busy"},
+            {"200 {\"content\":[],\"stop_reason\":\"refusal\"}", "can't help"}, {"200 nonsense", "made no sense"}};
+        for (String[] x : all) {
+            asked.clear();
+            com.sun.net.httpserver.HttpServer s = server(x[0]);
+            try {
+                String m = assertThrows(x[0], Claude.Trouble.class, () -> new Claude(c).ask(2, "Hi")).getMessage();
+                assertTrue(m, m.contains(x[1]));
+            } finally { s.stop(0); }
+        }
+        assertTrue(assertThrows(Claude.Trouble.class, () -> new Claude(c).ask(2, "Hi")).getMessage().contains("online"));
+        assertEquals("", new Claude(c).last(2)); // A failed question isn't kept.
+        assertFalse(Results.report(c, 0).contains("test-key"));
+        Setup.claudeKey(c, "");
+        assertTrue(assertThrows(Claude.Trouble.class, () -> new Claude(c).ask(2, "Hi")).getMessage().contains("Add your Claude key"));
+    }
+    @Test public void cutsOldTurnsToWords() throws Exception {
+        org.json.JSONArray t = new org.json.JSONArray();
+        for (int i = 0; i < 7; i++) t.put(new org.json.JSONObject().put("role", i % 2 == 0 ? "user" : "assistant")
+            .put("content", new org.json.JSONArray().put(new org.json.JSONObject().put("type", "text").put("text", "t" + i))));
+        org.json.JSONArray w = Claude.words(t, 4);
+        assertEquals("user", w.getJSONObject(0).getString("role"));
+        assertEquals(3, w.length());
+    }
+
+    // ---- A whole link, with the Nokia's side played by this test ----
+
+    private static final class Nokia implements AutoCloseable {
+        final java.io.PipedOutputStream toA17 = new java.io.PipedOutputStream();
+        final java.io.PipedInputStream fromA17 = new java.io.PipedInputStream(1 << 20);
+        final java.io.DataOutputStream out = new java.io.DataOutputStream(toA17);
+        final java.util.List<link.Wire> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Nokia(LinkService s) throws Exception {
+            java.io.PipedInputStream in = new java.io.PipedInputStream(toA17, 1 << 20);
+            java.io.PipedOutputStream back = new java.io.PipedOutputStream(fromA17);
+            Thread t = new Thread(new link.Session(in, back, () -> { in.close(); back.close(); }, s)::run);
+            t.setDaemon(true);
+            t.start();
+            Thread r = new Thread(() -> {
+                java.io.DataInputStream d = new java.io.DataInputStream(fromA17);
+                try { while (true) got.add(link.Wire.read(d)); } catch (java.io.IOException e) { }
+            });
+            r.setDaemon(true);
+            r.start();
+            say(link.Wire.HELLO, "test phone; version 1.0.0");
+        }
+        void say(int type, String text) throws Exception { link.Wire.write(out, type, link.Wire.text(text)); }
+        /** Waits for a message of this type and takes it. */
+        String next(int type) throws Exception {
+            for (int i = 0; i < 100; i++) {
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                for (link.Wire w : got) if (w.type == type) { got.remove(w); return w.text(); }
+                Thread.sleep(30);
+            }
+            throw new AssertionError("nothing of type " + (char) type);
+        }
+        boolean has(int type) throws Exception {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            Thread.sleep(200);
+            for (link.Wire w : got) if (w.type == type) return true;
+            return false;
+        }
+        public void close() throws Exception { toA17.close(); }
+    }
+    private LinkService service() {
+        Shadows.shadowOf((Application) RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT);
+        running = Robolectric.buildService(LinkService.class).create().startCommand(0, 1);
+        return running.get();
+    }
+    private org.robolectric.android.controller.ServiceController<LinkService> running;
+    @org.junit.After public void stopService() throws Exception {
+        if (running == null) return;
+        running.destroy();
+        // Its threads move the simulated clock along, which would hurry the next test.
+        for (Thread t : Thread.getAllStackTraces().keySet()) if (t.getName().equals("listen") || t.getName().equals("call")) t.join(3000);
+    }
+    private Notification message(Context c, PendingIntent reply, String... texts) {
+        Person sam = new Person.Builder().setName("Sam").build();
+        Notification.MessagingStyle st = new Notification.MessagingStyle(new Person.Builder().setName("Me").build());
+        for (String t : texts) st.addMessage(t.substring(1), 1000, t.startsWith("<") ? sam : null);
+        return new Notification.Builder(c, "x").setSmallIcon(android.R.drawable.ic_menu_call).setContentTitle("Sam").setStyle(st)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .addAction(new Notification.Action.Builder((Icon) null, "Reply", reply).addRemoteInput(new RemoteInput.Builder("words").build()).build()).build();
+    }
+    private static String[] f(String s) { return link.Wire.split(s, 7); }
+
+    @Test public void passesMessagesOnAndSendsAnswers() throws Exception {
+        Application c = RuntimeEnvironment.getApplication();
+        String[] answered = {null};
+        c.registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context x, Intent i) { answered[0] = RemoteInput.getResultsFromIntent(i).getString("words"); }
+        }, new IntentFilter("reply"), Context.RECEIVER_NOT_EXPORTED);
+        PendingIntent reply = PendingIntent.getBroadcast(c, 5, new Intent("reply").setPackage(c.getPackageName()), PendingIntent.FLAG_MUTABLE);
+        LinkService s = service();
+        Notes.posted(c, "k1", "com.whatsapp", 1000, message(c, reply, "<Hello \ud83d\ude00"), false);
+        try (Nokia n = new Nokia(s)) {
+            assertTrue(n.next(link.Wire.CONFIG).contains("On my way"));
+            n.next(link.Wire.STATUS);
+            String[] first = f(n.next(link.Wire.NOTE));
+            assertEquals("Sam", first[1]);
+            assertEquals("WhatsApp", first[2]);
+            assertEquals("Hello", first[4]);
+            assertEquals("1", first[5]);
+            assertEquals("0", first[6]); // It was there already, so no beep.
+            Notes.posted(c, "k1", "com.whatsapp", 2000, message(c, reply, "<Hello \ud83d\ude00", "<Are you there?"), true);
+            String[] second = f(n.next(link.Wire.NOTE));
+            assertEquals(first[0], second[0]);
+            assertEquals("Hello\nAre you there?", second[4]);
+            assertEquals("1", second[6]);
+            n.say(link.Wire.REPLY_TO, link.Wire.fields(new String[] {first[0], "On my way"}));
+            assertEquals("Sent to Sam", n.next(link.Wire.REPLY));
+            assertEquals("On my way", answered[0]);
+            // WhatsApp now shows the answer in the same notification. That isn't news.
+            Notes.posted(c, "k1", "com.whatsapp", 3000, message(c, reply, "<Hello \ud83d\ude00", "<Are you there?", ">On my way"), true);
+            assertFalse(n.has(link.Wire.NOTE));
+            // Other kinds stay on the A17 until they are switched on.
+            Notification other = new Notification.Builder(c, "x").setContentTitle("Sale").setContentText("Buy now").build();
+            Notes.posted(c, "k2", "com.shop.app", 1000, other, true);
+            assertFalse(n.has(link.Wire.NOTE));
+            assertEquals("com.shop.app", Notes.apps(c).get("App"));
+            Notes.on(c, "com.shop.app", true);
+            Notes.posted(c, "k2", "com.shop.app", 1000, other, true);
+            assertEquals("0", f(n.next(link.Wire.NOTE))[5]);
+            Notes.removed("k2");
+            n.next(link.Wire.NOTE_GONE);
+            n.say(link.Wire.CLEAR, "");
+            n.say(link.Wire.REPLY_TO, link.Wire.fields(new String[] {"999", "x"}));
+            assertTrue(n.next(link.Wire.REPLY).startsWith("Not sent"));
+        }
+        try (Nokia n = new Nokia(s)) {
+            n.next(link.Wire.CONFIG);
+            assertFalse(n.has(link.Wire.NOTE)); // Cleared ones don't come back.
+        }
+        assertFalse(Results.report(c, 0).contains("On my way"));
+        Notes.removed("k1");
+    }
+    @Test public void asksClaudeFromTheNokia() throws Exception {
+        Context c = ready();
+        com.sun.net.httpserver.HttpServer web = server(said("Yes, water them."));
+        try (Nokia n = new Nokia(service())) {
+            n.say(link.Wire.ASK, link.Wire.fields(new String[] {"2", "Are they dry?"}));
+            assertEquals("Are they dry?", link.Wire.split(n.next(link.Wire.HEARD), 2)[1]);
+            assertEquals("Yes, water them.", link.Wire.split(n.next(link.Wire.SAID), 2)[1]);
+            Setup.claudeKey(c, "");
+            n.say(link.Wire.ASK, link.Wire.fields(new String[] {"2", "And now?"}));
+            assertEquals("Add your Claude key in the A17 app first.", link.Wire.split(n.next(link.Wire.TROUBLE), 2)[1]);
+            String log = Results.report(c, 0);
+            assertFalse(log, log.contains("dry") || log.contains("water them"));
+        } finally { web.stop(0); }
+    }
+    @Test public void showsNokiaPhotos() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        java.io.ByteArrayOutputStream jpg = new java.io.ByteArrayOutputStream();
+        Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 80, jpg);
+        try (Nokia n = new Nokia(service())) {
+            for (int i = 0; i < 2; i++) link.Wire.write(n.out, link.Wire.PHOTO,
+                link.Wire.pair(link.Wire.fields(new String[] {"live", "test"}), jpg.toByteArray()));
+            for (int i = 0; i < 50 && !Results.report(c, 0).contains("one picture every"); i++) Thread.sleep(50);
+            assertTrue(Results.report(c, 0), Results.report(c, 0).contains("one picture every"));
+            assertEquals(160, Photos.last.getWidth());
+        }
+    }
+    @Test public void unpacksASpokenAnswer() throws Exception {
+        byte[] wav = new byte[44 + 48000];
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        b.put("RIFF".getBytes()).putInt(0).put("WAVEfmt ".getBytes()).putInt(16).putShort((short) 1).putShort((short) 1)
+            .putInt(24000).putInt(48000).putShort((short) 2).putShort((short) 16).put("data".getBytes()).putInt(48000);
+        for (int i = 0; i < 24000; i++) b.putShort((short) (8000 * Math.sin(i * 2 * Math.PI * 440 / 24000)));
+        byte[] out = Aloud.wav(wav);
+        assertEquals(16000, out.length);
+        assertTrue(Speech.peak(out) > 7000 && Speech.peak(out) < 8100);
+        assertThrows(java.io.IOException.class, () -> Aloud.wav(new byte[60]));
+    }
+    @Test public void knowsWhenTheQuickWayHeardEnough() {
+        java.util.List<int[]> five = java.util.List.of(new int[] {0, 5 * Speech.RATE});
+        assertTrue(Speech.enough("this is a test of the voice", five));
+        assertFalse(Speech.enough("this is", five));
+        assertFalse(Speech.enough("No words were heard", five));
+    }
 }

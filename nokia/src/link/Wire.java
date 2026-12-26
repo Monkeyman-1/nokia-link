@@ -25,7 +25,15 @@ public final class Wire {
     public static final int HANG_UP = 'U';
     public static final int FIND = 'F';
     public static final int FIND_STOP = 'f';
-    public static final int VOICE = 'V';    // text: sound type, then the recording
+    public static final int VOICE = 'V';    // from the test versions before 1.0
+    public static final int TALK = 'T';     // fields: project key, sound type. Then the recording
+    public static final int ASK = 'K';      // fields: project key, typed question
+    public static final int NEW_TALK = 'N'; // text: project key
+    public static final int STOP_TALK = 'X';
+    public static final int READ = 'L';     // text: project key. Read the last answer aloud
+    public static final int REPLY_TO = 'W'; // fields: message number, answer
+    public static final int CLEAR = 'Z';    // forget all messages
+    public static final int PHOTO = 'O';    // fields: "photo" or "live", how it was taken. Then the picture
 
     // A17 to Nokia
     public static final int PONG = 'Q';     // text: number
@@ -34,6 +42,15 @@ public final class Wire {
     public static final int IN_CALL = 'I';  // text: who. The call was answered
     public static final int CALL_END = 'c';
     public static final int REPLY = 'R';    // text: what was heard, or how something went
+
+    public static final int CONFIG = 'G';   // fields: name and picture for keys 1 to 9, then the saved replies
+    public static final int STATUS = 'B';   // text: battery in percent
+    public static final int NOTE = 'n';     // fields: number, who, app, time, text, can be answered, is new
+    public static final int NOTE_GONE = 'g'; // text: number
+    public static final int HEARD = 'h';    // fields: project key, the question
+    public static final int SAID = 's';     // fields: project key, Claude's answer
+    public static final int TROUBLE = 't';  // fields: project key, what went wrong
+    public static final int SOUND = 'S';    // text: sound type, then the sound to play
 
     public static final int MAX = 400000;
 
@@ -70,6 +87,45 @@ public final class Wire {
             return s.getBytes("UTF-8");
         } catch (java.io.UnsupportedEncodingException e) {
             return s.getBytes();
+        }
+    }
+
+    private static final char BETWEEN = 1;
+
+    /** Several texts in one. */
+    public static String fields(String[] all) {
+        StringBuffer s = new StringBuffer();
+        for (int i = 0; i < all.length; i++) {
+            if (i > 0) s.append(BETWEEN);
+            s.append(all[i].replace(BETWEEN, ' '));
+        }
+        return s.toString();
+    }
+
+    /** Takes them apart again. There are always at least "least", so a short message can't cause a crash. */
+    public static String[] split(String s, int least) {
+        int n = 1;
+        for (int i = 0; i < s.length(); i++) if (s.charAt(i) == BETWEEN) n++;
+        String[] all = new String[Math.max(n, least)];
+        int from = 0;
+        for (int i = 0; i < all.length; i++) {
+            if (i >= n) {
+                all[i] = "";
+                continue;
+            }
+            int to = s.indexOf(BETWEEN, from);
+            all[i] = to < 0 ? s.substring(from) : s.substring(from, to);
+            from = to + 1;
+        }
+        return all;
+    }
+
+    /** A number, or the other one if it isn't one. */
+    public static int number(String s, int other) {
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return other;
         }
     }
 

@@ -24,10 +24,17 @@ elif [ "$1" = calls ]; then
   a call; sleep 1; n key -6; a incall; sleep 1; n red; sleep 3
 elif [ "$1" = exit ]; then
   sleep 6; a call; sleep 1; n key -6; sleep 1; a incall; sleep 1; n key -7; sleep 1; n shot e1-ended; n key -7; n key -7; sleep 1; n shot e2-asks; a msg; sleep 1; n shot e3-still-open; sleep 1
+elif [ "$1" = camera ]; then
+  sleep 6; n key 35; sleep 1; n shot k0-more; n key 50; sleep 1; n shot k1-camera; n key -5; sleep 2; n shot k2-sent; n key -6; sleep 2; n shot k3-live; n key -5; sleep 1; n key -7; n key -7; sleep 1
+elif [ "$1" = messages ]; then
+  sleep 6; a setup; a "note 1|Mum|WhatsApp|09:12|Lunch on Sunday?|1|0"; a "note 2|Gym|Gmail|09:30|Your class moved to 18:00|0|1"; sleep 1; n shot m0-popup; n key -7; sleep 1
+  a "note 3|Sam|WhatsApp|09:38|Are you coming tonight? We're meeting at the usual place at eight, and Alex is bringing the board game.|1|1"; sleep 1; n shot m1-popup; n key -5; sleep 1; n shot m2-message
+  n key 52; sleep 1; n shot m3-answered; n key -5; n key 42; sleep 1; n shot m4-list; n key -2; sleep 1; n shot m5-second; a "gone 2"; sleep 1; n shot m6-gone; n key 48; sleep 1; n shot m7-empty
+  n key -7; n key -6; sleep 1; n shot m8-options; n key 50; sleep 1; n type Is it late?; sleep 1; n shot m9-trouble; n key -7
 else
-sleep 6; n shot 1-home; sleep 1; a msg; sleep 1; n shot 2-message; n key -5; a call; sleep 1; n shot 3-call; n key -6; sleep 1; n shot 4-answered; n key -5
+sleep 6; a setup; sleep 1; n shot 1-home; a msg; sleep 1; n shot 2-message; n key -5; a call; sleep 1; n shot 3-call; n key -6; sleep 1; n shot 4-answered; n key -5; sleep 1
 a call; sleep 1; a callend; sleep 1; n shot 5-call-ended; n key -5; n key 48; sleep 1; n shot 6-find; n key -5; sleep 1
-n key 49; sleep 3; n shot 7-speak; n key -5; sleep 2; n shot 8-heard; n key -5
+n key 57; sleep 1; n shot 7-empty-key; n key -5; n key 52; sleep 3; n shot 7-speak; n key -5; sleep 1; n shot 8-thinking; sleep 2; n shot 8-said; n key -2; n key -2; sleep 1; n shot 8-scrolled; n key -6; sleep 1; n key -7
 a drop; sleep 6; n shot 9-back; sleep 1
 fi
 n quit; a quit; sleep 1

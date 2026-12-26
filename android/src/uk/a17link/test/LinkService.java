@@ -50,6 +50,12 @@ public class LinkService extends Service implements Session.Host {
     private MediaPlayer finder;
     private int volumeBefore = -1;
     private Speech speech;
+    private Claude claude;
+    private Aloud aloud;
+    private int battery = -1;
+    private volatile int turn; // goes up with every question and every cancel
+    /** Everything for the Nokia goes through here, so that it arrives in the right order. */
+    private final java.util.concurrent.ExecutorService post = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -67,6 +73,8 @@ public class LinkService extends Service implements Session.Host {
             running = true;
             live = this;
             speech = new Speech(this);
+            claude = new Claude(this);
+            aloud = new Aloud(this);
             new Thread(this::listen, "listen").start();
             new Thread(this::call, "call").start();
             main.postDelayed(this::watch, 5000);
@@ -82,6 +90,9 @@ public class LinkService extends Service implements Session.Host {
         closeQuietly(server);
         Session s = session;
         if (s != null) s.close();
+        if (claude != null) claude.cancel();
+        if (aloud != null) aloud.close();
+        post.shutdown();
         super.onDestroy();
     }
 
@@ -169,7 +180,36 @@ public class LinkService extends Service implements Session.Host {
         Session s = session;
         if (s != null && s.quietMs() > NOKIA_QUIET_MS) s.close();
         getSystemService(NotificationManager.class).notify(1, note());
+        tellBattery(false);
         main.postDelayed(this::watch, 5000);
+    }
+
+    private void tellBattery(boolean anyway) {
+        int now = getSystemService(android.os.BatteryManager.class)
+            .getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        if (!anyway && now == battery || !isLinked()) return;
+        battery = now;
+        quietly(Wire.STATUS, "" + now);
+    }
+
+    /** Sends the projects and saved replies, after a change or for a new link. */
+    void tellSetup() { quietly(Wire.CONFIG, Setup.forNokia(this)); }
+
+    /** Sends without a line in the results. */
+    void quietly(int type, String text) {
+        if (!isLinked()) return;
+        post(s -> s.send(type, text));
+    }
+
+    private void post(java.util.function.Consumer<Session> what) {
+        try {
+            post.execute(() -> {
+                Session s = session;
+                if (s != null) what.accept(s);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // The link is being stopped.
+        }
     }
 
     boolean isLinked() { return linkedAt != 0; }
@@ -183,11 +223,8 @@ public class LinkService extends Service implements Session.Host {
 
     /** Sends in the background. Bluetooth must not hold up the screen. */
     private void send(java.util.function.Function<Session, Boolean> what, String log) {
-        new Thread(() -> {
-            Session s = session;
-            boolean ok = s != null && isLinked() && what.apply(s);
-            Results.log(this, log + (ok ? "" : " (not linked, so not sent)"));
-        }).start();
+        if (!isLinked()) Results.log(this, log + " (not linked, so not sent)");
+        else post(s -> Results.log(this, log + (what.apply(s) ? "" : " (not sent)")));
     }
 
     void message(String who, String text) { send(s -> s.message(who, text), "Test message sent"); }
@@ -224,7 +261,12 @@ public class LinkService extends Service implements Session.Host {
         java.util.regex.Matcher v = java.util.regex.Pattern.compile("version ([0-9.]+)").matcher(about);
         if (v.find()) Results.nokiaVersion(this, v.group(1));
         Results.log(this, "Linked. Nokia: " + about);
-        main.post(Calls::again);
+        main.post(() -> {
+            tellSetup();
+            tellBattery(true);
+            Notes.again();
+            Calls.again();
+        });
     }
 
     @Override public void ended(Session s, long ms) {
@@ -305,11 +347,84 @@ public class LinkService extends Service implements Session.Host {
 
     /** Like reply, but not worth a line in the results. */
     private void tell(String text) {
-        new Thread(() -> {
-            Session s = session;
-            if (s != null) s.send(Wire.REPLY, text);
-        }).start();
+        quietly(Wire.REPLY, text);
     }
+
+    // ---- Talking to Claude ----
+
+    @Override public void talk(int key, String kind, byte[] sound) {
+        int mine = ++turn;
+        claude.cancel();
+        long arrived = SystemClock.elapsedRealtime();
+        Results.log(this, "Question on key " + key + ": " + (sound.length / 1024 + 1) + " KB, " + kind);
+        main.post(() -> speech.listen(sound, x -> { }, heard -> {
+            if (mine != turn) return;
+            Results.log(this, "Words after " + seconds(arrived));
+            if (Speech.failed(heard)) say(Wire.TROUBLE, key, heard + ".");
+            else think(key, heard, mine);
+        }));
+    }
+
+    @Override public void ask(int key, String question) { think(key, question, ++turn); }
+
+    private void think(int key, String question, int mine) {
+        say(Wire.HEARD, key, question);
+        long began = SystemClock.elapsedRealtime();
+        new Thread(() -> {
+            try {
+                String answer = claude.ask(key, question);
+                if (answer == null || mine != turn) return;
+                Results.log(this, "Claude answered after " + seconds(began));
+                say(Wire.SAID, key, answer);
+            } catch (Claude.Trouble e) {
+                if (mine != turn) return;
+                Results.log(this, "No answer after " + seconds(began));
+                say(Wire.TROUBLE, key, e.getMessage());
+            }
+        }, "claude").start();
+    }
+
+    private void say(int type, int key, String text) {
+        quietly(type, Wire.fields(new String[] {"" + key, Setup.plain(text)}));
+    }
+
+    private static String seconds(long since) { return (SystemClock.elapsedRealtime() - since) / 100 / 10.0 + " s"; }
+
+    @Override public void newTalk(int key) {
+        turn++;
+        claude.forget(key);
+    }
+
+    @Override public void stopTalk() {
+        turn++;
+        claude.cancel();
+    }
+
+    @Override public void readAloud(int key) {
+        String text = Setup.plain(claude.last(key));
+        if (text.isEmpty()) return;
+        long began = SystemClock.elapsedRealtime();
+        main.post(() -> aloud.say(text, (sound, trouble) -> {
+            Results.log(this, sound == null ? "Reading aloud failed: " + trouble
+                : "Read aloud: " + (sound.length / 1024 + 1) + " KB after " + seconds(began));
+            if (sound == null) post(s -> s.message("Reading aloud", trouble));
+            else post(s -> s.sound("audio/amr", sound));
+        }));
+    }
+
+    // ---- Messages and photos ----
+
+    @Override public void replyTo(int message, String text) {
+        main.post(() -> {
+            String how = Notes.answer(this, message, text);
+            Results.log(this, "Answer to a message: " + (how.startsWith("Sent") ? "sent" : "not sent"));
+            tell(how);
+        });
+    }
+
+    @Override public void clearMessages() { main.post(Notes::cleared); }
+
+    @Override public void photo(boolean live, String how, byte[] picture) { Photos.arrived(this, live, how, picture); }
 
     // ---- The notification that keeps the link alive ----
 
@@ -319,7 +434,7 @@ public class LinkService extends Service implements Session.Host {
             NotificationManager.IMPORTANCE_LOW));
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("A17 Link test")
+            .setContentTitle("A17 Link")
             .setContentText(isLinked() ? "Linked to the Nokia" : state())
             .setOngoing(true)
             .setOnlyAlertOnce(true)

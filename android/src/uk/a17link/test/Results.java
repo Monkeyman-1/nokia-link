@@ -42,7 +42,7 @@ final class Results {
     static String nokiaVersion(Context c) { return c.getSharedPreferences("nokia", 0).getString("version", ""); }
 
     static String report(Context c, long current) {
-        return "A17 Link test " + Update.version(c) + " on " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\n"
+        return "A17 Link " + Update.version(c) + " on " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\n"
             + "Longest link: " + time(Math.max(current, longest(c)))
             + ". Times it ended: " + ended(c) + "\n\n" + prefs(c).getString("log", "");
     }
