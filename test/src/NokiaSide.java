@@ -30,6 +30,11 @@ public class NokiaSide {
             }
             System.out.println("NOKIA: " + l + " on " + (d == null ? "nothing" : d.getClass().getName()));
             if (d == null) continue;
+            if (p[0].equals("red")) { // What the phone does with the app when the red key is pressed.
+                Object m = org.microemu.MIDletBridge.getCurrentMIDlet();
+                call(m, "destroyApp", new Class[] {boolean.class}, true);
+                continue;
+            }
             if (p[0].equals("key")) call(d, "keyPressed", new Class[] {int.class}, Integer.parseInt(p[1]));
             if (p[0].equals("shot")) {
                 Image im = Image.createImage(240, 320);

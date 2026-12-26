@@ -17,7 +17,10 @@ public class LinkTest extends MIDlet {
     protected void pauseApp() { }
 
     protected void destroyApp(boolean unconditional) {
-        if (phone != null) phone.stop();
+        if (phone == null) return;
+        // The red key closes the app, and nobody pressing it during a call wants the call to go on.
+        phone.hangUpNow();
+        phone.stop();
     }
 
     void quit() {

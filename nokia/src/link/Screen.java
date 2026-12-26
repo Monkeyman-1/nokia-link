@@ -7,8 +7,10 @@ import javax.microedition.lcdui.Graphics;
 
 /** Everything the Nokia shows, and what each key does. */
 final class Screen extends Canvas {
-    private static final int HOME = 0, NOTE = 1, CALL = 2, RECORD = 3, FIND = 4;
+    private static final int HOME = 0, NOTE = 1, CALL = 2, RECORD = 3, FIND = 4, TALK = 5;
     private static final int LEFT = -6, RIGHT = -7, MIDDLE = -5;
+    /** The green and red keys. Most Nokias keep these to themselves, but if they arrive they should work. */
+    private static final int GREEN = -10, RED = -11;
     private static final int INK = 0xffffff, SOFT = 0xc3dcf7;
 
     private final Phone phone;
@@ -30,15 +32,19 @@ final class Screen extends Canvas {
     // ---- Changes coming from the phone ----
 
     void message(String who, String what) {
-        if (view == CALL || view == RECORD) return;
+        if (view == CALL || view == TALK || view == RECORD) return;
         show(NOTE, who, what);
     }
 
     void call(String who) { show(CALL, who, ""); }
 
     void callEnded() {
-        if (view == CALL) show(HOME, "", "");
+        if (view == CALL || view == TALK) show(HOME, "", "");
     }
+
+    void inCall(String who) { show(TALK, who, "Talk on the A17"); }
+
+    boolean talking() { return view == TALK; }
 
     boolean ringing() { return view == CALL; }
 
@@ -50,7 +56,8 @@ final class Screen extends Canvas {
     void reply(String s) {
         if (view == CALL) return;
         recordingSince = 0;
-        show(view == FIND ? FIND : NOTE, view == HOME ? "A17" : title, s);
+        if (view == TALK) show(TALK, title, s);
+        else show(view == FIND ? FIND : NOTE, view == HOME ? "A17" : title, s);
     }
 
     private void show(int v, String t, String s) {
@@ -66,8 +73,23 @@ final class Screen extends Canvas {
         boolean middle = key == MIDDLE || (key < 0 && key != LEFT && key != RIGHT && getGameAction(key) == FIRE);
         switch (view) {
             case CALL:
-                if (key == LEFT || key == KEY_NUM1) finishCall(Wire.ANSWER, "Answering on the A17");
-                else if (key == RIGHT || key == KEY_NUM3) finishCall(Wire.DECLINE, "Declining on the A17");
+                if (key == LEFT || key == GREEN || key == KEY_NUM1) {
+                    phone.sendLater(Wire.ANSWER);
+                    show(TALK, title, "Answering on the A17");
+                    phone.silence();
+                } else if (key == RIGHT || key == RED || key == KEY_NUM3) {
+                    phone.sendLater(Wire.DECLINE);
+                    show(NOTE, "WhatsApp call", "Declining on the A17");
+                    phone.silence();
+                }
+                break;
+            case TALK:
+                if (key == RIGHT || key == RED || key == KEY_NUM3) {
+                    phone.sendLater(Wire.HANG_UP);
+                    show(TALK, title, "Hanging up");
+                } else if (key == LEFT) {
+                    show(HOME, "", "");
+                }
                 break;
             case RECORD:
                 if (middle || key == KEY_NUM1) phone.finishRecording();
@@ -92,12 +114,6 @@ final class Screen extends Canvas {
                 }
                 break;
         }
-    }
-
-    private void finishCall(int answer, String s) {
-        phone.sendLater(answer);
-        show(NOTE, "WhatsApp call", s);
-        phone.silence();
     }
 
     private void startRecording() {
@@ -125,6 +141,15 @@ final class Screen extends Canvas {
                 g.setFont(big);
                 center(g, title, y + 8, w);
                 keys(g, "Answer", "", "Decline", w, h);
+                break;
+            case TALK:
+                g.setFont(plain);
+                y = center(g, "On a WhatsApp call", y + h / 8, w);
+                g.setFont(big);
+                y = center(g, title, y + 8, w);
+                g.setFont(plain);
+                wrap(g, text, 10, y + 16, w - 20, h - bold.getHeight() - 14);
+                keys(g, "Back", "", "Hang up", w, h);
                 break;
             case RECORD:
                 g.setFont(big);

@@ -22,6 +22,7 @@ public final class Wire {
     public static final int PING = 'P';     // text: number
     public static final int ANSWER = 'A';
     public static final int DECLINE = 'D';
+    public static final int HANG_UP = 'U';
     public static final int FIND = 'F';
     public static final int FIND_STOP = 'f';
     public static final int VOICE = 'V';    // text: sound type, then the recording
@@ -30,6 +31,7 @@ public final class Wire {
     public static final int PONG = 'Q';     // text: number
     public static final int MESSAGE = 'M';  // two texts: who, what
     public static final int CALL = 'C';     // text: who
+    public static final int IN_CALL = 'I';  // text: who. The call was answered
     public static final int CALL_END = 'c';
     public static final int REPLY = 'R';    // text: what was heard, or how something went
 

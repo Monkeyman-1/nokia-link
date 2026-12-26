@@ -16,6 +16,7 @@ public final class Session {
         void linked(Session s, String aboutNokia);
         void answer();
         void decline();
+        void hangUp();
         void find(boolean ring);
         void voice(String kind, byte[] sound);
         void ended(Session s, long lastedMs);
@@ -51,6 +52,7 @@ public final class Session {
                     case Wire.PING: send(Wire.PONG, w.text()); break;
                     case Wire.ANSWER: host.answer(); break;
                     case Wire.DECLINE: host.decline(); break;
+                    case Wire.HANG_UP: host.hangUp(); break;
                     case Wire.FIND: host.find(true); break;
                     case Wire.FIND_STOP: host.find(false); break;
                     case Wire.VOICE: host.voice(w.first(), w.rest()); break;

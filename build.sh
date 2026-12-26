@@ -8,10 +8,10 @@ J21=/usr/lib/jvm/java-21-openjdk-amd64/bin
 SDK=lib/android-all-16-robolectric-13921718.jar
 RES=lib/android-all-10-robolectric-5803371.jar
 MIDP=lib/cldcapi11-2.0.4.jar:lib/midpapi20-2.0.4.jar:lib/microemu-jsr-135-2.0.4.jar:lib/jsr82.jar
-V=0.4.0
-CODE=4
+V=0.5.0
+CODE=5
 # Only raise this when the Nokia app itself changes, because the Nokia has to be updated by hand.
-NOKIA=0.3.0
+NOKIA=0.5.0
 # Where the A17 app looks for updates. Empty means it doesn't look.
 UPDATES=${UPDATES:-}
 rm -rf build; mkdir -p build/n build/n2 build/a out

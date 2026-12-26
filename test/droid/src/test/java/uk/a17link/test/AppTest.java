@@ -38,19 +38,19 @@ public class AppTest {
         PendingIntent yes = pi("yes"), no = pi("no");
         Notification n = new Notification.Builder(c, "x").setSmallIcon(android.R.drawable.ic_menu_call)
             .setStyle(Notification.CallStyle.forIncomingCall(new Person.Builder().setName("Sam").build(), no, yes)).build();
-        assertArrayEquals(new Object[] {yes, no}, Calls.buttons(n));
+        assertArrayEquals(new Object[] {yes, no, null}, Calls.buttons(n));
     }
     @Test public void findsPlainButtons() {
         Context c = RuntimeEnvironment.getApplication();
         PendingIntent yes = pi("yes"), no = pi("no");
         Notification n = new Notification.Builder(c, "x").addAction(new Notification.Action.Builder((Icon) null, "Decline", no).build())
             .addAction(new Notification.Action.Builder((Icon) null, "Answer", yes).build()).build();
-        assertArrayEquals(new Object[] {yes, no}, Calls.buttons(n));
+        assertArrayEquals(new Object[] {yes, no, null}, Calls.buttons(n));
         n = new Notification.Builder(c, "x").addAction(new Notification.Action.Builder((Icon) null, "Hang up", no).build()).build();
         assertNull(Calls.buttons(n)[0]);
     }
     @Test public void pressesTheButton() throws Exception {
-        assertEquals("No WhatsApp call to answer", Calls.press(RuntimeEnvironment.getApplication(), true));
+        assertEquals("No WhatsApp call to answer", Calls.answer(RuntimeEnvironment.getApplication()));
     }
     @Test public void doublesTheSampleRate() {
         byte[] in = new byte[1600];
@@ -145,5 +145,33 @@ public class AppTest {
         assertFalse(Speech.wasRead(65536, 65536));
         assertFalse(Speech.wasRead(4096, 4096));
         assertTrue(Speech.wasRead(60000, 4096));
+    }
+    /** Ringing, answered, hung up: each step uses a new notification, as real calls may. */
+    @Test public void followsACallToTheEnd() {
+        Context c = RuntimeEnvironment.getApplication();
+        PendingIntent yes = pi("yes"), no = pi("no"), end = pi("end");
+        Person sam = new Person.Builder().setName("Sam").build();
+        Calls.posted(c, "a", new Notification.Builder(c, "x").setSmallIcon(android.R.drawable.ic_menu_call)
+            .setCategory(Notification.CATEGORY_CALL).setStyle(Notification.CallStyle.forIncomingCall(sam, no, yes)).build());
+        assertEquals("Answer was pressed. Talk on the A17", Calls.answer(c));
+        Calls.removed("a");
+        Calls.posted(c, "b", new Notification.Builder(c, "x").setSmallIcon(android.R.drawable.ic_menu_call)
+            .setCategory(Notification.CATEGORY_CALL).setStyle(Notification.CallStyle.forOngoingCall(sam, end)).build());
+        assertEquals("Hang up was pressed", Calls.hangUp(c));
+        assertEquals("No WhatsApp call to answer", Calls.answer(c));
+        Calls.removed("b");
+        assertTrue(Calls.hangUp(c).startsWith("WhatsApp gave no hang up button"));
+        System.out.println(Results.report(c, 0));
+    }
+    /** What the A17 really said when its app tried to update itself. */
+    @Test public void switchesToTheBrowserWhenRefused() {
+        Context c = RuntimeEnvironment.getApplication();
+        Intent i = new Intent().putExtra("android.content.pm.extra.STATUS", 3);
+        new Update.Result().onReceive(c, new Intent(i).putExtra("android.content.pm.extra.STATUS_MESSAGE",
+            "INSTALL_FAILED_ABORTED: User rejected permissions"));
+        assertFalse(Update.byBrowser(c));
+        new Update.Result().onReceive(c, new Intent(i).putExtra("android.content.pm.extra.STATUS_MESSAGE",
+            "INSTALL_FAILED_ABORTED: Self update is blocked by unknown source package"));
+        assertTrue(Update.byBrowser(c));
     }
 }

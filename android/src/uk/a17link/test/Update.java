@@ -101,6 +101,15 @@ final class Update {
         }
     }
 
+    /** Samsung's own rule against apps that update themselves. Trying again never helps. */
+    static boolean refused(String why) { return why.contains("Self update is blocked"); }
+
+    /** Whether this phone wants updates to come through the browser, where the person installs them. */
+    static boolean byBrowser(Context c) {
+        return "samsung".equalsIgnoreCase(android.os.Build.MANUFACTURER)
+            || c.getSharedPreferences("update", 0).getBoolean("browser", false);
+    }
+
     /** Hears how the install went. On success the app is replaced, so there is nothing to do. */
     public static class Result extends BroadcastReceiver {
         @Override public void onReceive(Context c, Intent i) {
@@ -109,7 +118,9 @@ final class Update {
                 Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT);
                 if (ask != null) c.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } else if (status != PackageInstaller.STATUS_SUCCESS) {
-                Results.log(c, "The update didn't install: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+                String why = String.valueOf(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+                Results.log(c, "The update didn't install: " + why);
+                if (refused(why)) c.getSharedPreferences("update", 0).edit().putBoolean("browser", true).apply();
             }
         }
     }

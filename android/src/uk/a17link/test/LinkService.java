@@ -194,16 +194,19 @@ public class LinkService extends Service implements Session.Host {
 
     void call(String who) { send(s -> s.send(Wire.CALL, who), "Call shown on the Nokia"); }
 
+    void inCall(String who) { send(s -> s.send(Wire.IN_CALL, who), "The Nokia shows the call is under way"); }
+
+    void callEnded() {
+        pretending = false;
+        send(s -> s.send(Wire.CALL_END, ""), "Call ended");
+    }
+
     private volatile boolean pretending;
 
     void pretendCall() {
         pretending = true;
         call("Test caller");
     }
-
-    void callEnded() {
-        pretending = false;
-        send(s -> s.send(Wire.CALL_END, ""), "Call ended"); }
 
     void reply(String text) { send(s -> s.send(Wire.REPLY, text), "Told the Nokia: " + text); }
 
@@ -221,6 +224,7 @@ public class LinkService extends Service implements Session.Host {
         java.util.regex.Matcher v = java.util.regex.Pattern.compile("version ([0-9.]+)").matcher(about);
         if (v.find()) Results.nokiaVersion(this, v.group(1));
         Results.log(this, "Linked. Nokia: " + about);
+        main.post(Calls::again);
     }
 
     @Override public void ended(Session s, long ms) {
@@ -234,18 +238,20 @@ public class LinkService extends Service implements Session.Host {
         Results.linkLasted(this, ms);
     }
 
-    @Override public void answer() { main.post(() -> press(true)); }
+    @Override public void answer() { main.post(() -> press("Answer", Calls::answer)); }
 
-    @Override public void decline() { main.post(() -> press(false)); }
+    @Override public void decline() { main.post(() -> press("Decline", Calls::decline)); }
 
-    private void press(boolean answer) {
+    @Override public void hangUp() { main.post(() -> press("Hang up", Calls::hangUp)); }
+
+    private void press(String button, java.util.function.Function<Context, String> calls) {
         boolean locked = getSystemService(android.app.KeyguardManager.class).isKeyguardLocked();
-        String how = pretending ? "The pretend call was " + (answer ? "answered" : "declined")
-            : Calls.press(this, answer);
-        pretending = false;
-        Results.log(this, (answer ? "Answer" : "Decline") + " pressed, A17 "
-            + (locked ? "locked" : "unlocked") + ": " + how);
+        String how = pretending ? button + " worked on the pretend call" : calls.apply(this);
+        Results.log(this, button + " pressed, A17 " + (locked ? "locked" : "unlocked") + ": " + how);
         reply(how);
+        if (!pretending) return;
+        if (button.equals("Answer")) inCall("Test caller");
+        else callEnded();
     }
 
     @Override public void find(boolean ring) {

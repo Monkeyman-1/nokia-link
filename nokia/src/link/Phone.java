@@ -198,6 +198,10 @@ final class Phone implements Runnable, DiscoveryListener {
                 screen.call(w.text());
                 ring();
                 break;
+            case Wire.IN_CALL:
+                silence();
+                screen.inCall(w.text());
+                break;
             case Wire.CALL_END:
                 silence();
                 screen.callEnded();
@@ -278,6 +282,20 @@ final class Phone implements Runnable, DiscoveryListener {
         new Thread(new Runnable() {
             public void run() { send(type, new byte[0]); }
         }).start();
+    }
+
+    /** Ends the call while the app is closing. Waits a moment, because closing cuts the link. */
+    void hangUpNow() {
+        final int what = screen.ringing() ? Wire.DECLINE : Wire.HANG_UP;
+        if (!linked() || !(screen.ringing() || screen.talking())) return;
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                send(what, new byte[0]);
+                pause(400);
+            }
+        });
+        t.start();
+        for (int i = 0; i < 15 && t.isAlive(); i++) pause(100);
     }
 
     // ---- Finding the A17 ----

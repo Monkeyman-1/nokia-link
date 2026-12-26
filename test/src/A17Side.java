@@ -16,6 +16,7 @@ public class A17Side {
             try { for (String l; (l = in.readLine()) != null; ) {
                 if (l.equals("msg")) s.message("Jürgen", "Can you pick up some milk on the way home please? Käse too.");
                 if (l.equals("call")) s.send(Wire.CALL, "Sam");
+                if (l.equals("incall")) s.send(Wire.IN_CALL, "Sam");
                 if (l.equals("callend")) s.send(Wire.CALL_END, "");
                 if (l.equals("drop")) s.close();
                 if (l.equals("mute")) out2.muted = true;
@@ -41,6 +42,7 @@ public class A17Side {
             public void linked(Session n, String t) { Session old = s; s = n; out2 = o; if (old != null) old.close(); log("linked " + t); }
             public void answer() { log("ANSWER"); s.send(Wire.REPLY, "Answer was pressed. Talk on the A17"); }
             public void decline() { log("DECLINE"); }
+            public void hangUp() { log("HANG UP"); s.send(Wire.CALL_END, ""); }
             public void find(boolean r) { log("FIND " + r); }
             public void voice(String k, byte[] b) {
                 int bad = 0; for (int j = 0; j < b.length; j++) if (b[j] != (byte) (j * 7)) bad++;

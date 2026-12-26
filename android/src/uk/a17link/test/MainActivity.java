@@ -221,6 +221,11 @@ public class MainActivity extends Activity {
 
     private void checkForUpdate(boolean asked) {
         if (!Update.possible(this) || looking) return;
+        if (waiting != null && asked && Update.byBrowser(this)) {
+            toast("Open the file when it has downloaded");
+            open(new Intent(Intent.ACTION_VIEW, Uri.parse(waiting.url)));
+            return;
+        }
         if (waiting != null && asked && !getPackageManager().canRequestPackageInstalls()) {
             toast("Allow this app to install updates, then press the button again");
             open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
@@ -236,7 +241,8 @@ public class MainActivity extends Activity {
                     end[0] = "Finishing the update";
                 } else {
                     waiting = Update.check(getApplicationContext());
-                    end[0] = waiting != null ? "Update to " + waiting.name
+                    end[0] = waiting != null ? (Update.byBrowser(this) ? "Download " + waiting.name + " in the browser"
+                            : "Update to " + waiting.name)
                         : "Version " + Update.version(this) + " is the newest";
                 }
             } catch (IOException | RuntimeException e) {

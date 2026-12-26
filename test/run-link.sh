@@ -19,6 +19,9 @@ if [ "$1" = silent ]; then
   sleep 6; a mute; sleep 34; n shot s2-back; sleep 1
 elif [ "$1" = reverse ]; then
   n shot r0-searching; sleep 14; n shot r1-linked; a msg; sleep 1; n shot r2-message; sleep 1
+elif [ "$1" = calls ]; then
+  sleep 6; a call; sleep 1; n key -6; sleep 1; a incall; sleep 1; n shot c1-talking; n key -7; sleep 1; n shot c2-hung-up
+  a call; sleep 1; n key -6; a incall; sleep 1; n red; sleep 3
 else
 sleep 6; n shot 1-home; sleep 1; a msg; sleep 1; n shot 2-message; n key -5; a call; sleep 1; n shot 3-call; n key -6; sleep 1; n shot 4-answered; n key -5
 a call; sleep 1; a callend; sleep 1; n shot 5-call-ended; n key 48; sleep 1; n shot 6-find; n key -5; sleep 1
