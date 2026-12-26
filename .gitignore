@@ -1,0 +1,9 @@
+lib/
+build/
+out/
+test/out/
+test/droid/lib/
+test/droid/deps/
+test/droid/out/
+*.jks
+password.txt

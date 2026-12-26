@@ -1,0 +1,3 @@
+package androidx.test.internal.runner.lifecycle;import android.app.*;import androidx.test.runner.lifecycle.*;
+public class ActivityLifecycleMonitorImpl implements ActivityLifecycleMonitor { java.util.Map<Activity,Stage> m=new java.util.HashMap<>(); public ActivityLifecycleMonitorImpl(){} public ActivityLifecycleMonitorImpl(boolean b){}
+public void addLifecycleCallback(ActivityLifecycleCallback c){} public void removeLifecycleCallback(ActivityLifecycleCallback c){} public Stage getLifecycleStageOf(Activity a){return m.get(a);} public java.util.Collection<Activity> getActivitiesInStage(Stage s){return new java.util.ArrayList<>();} public void signalLifecycleChange(Stage s, Activity a){m.put(a,s);} }

@@ -1,0 +1,2 @@
+package androidx.test.runner.lifecycle;import android.app.*;import android.content.*;import android.os.*;
+public interface ActivityLifecycleCallback { void onActivityLifecycleChanged(Activity a, Stage s); }

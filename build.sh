@@ -1,0 +1,58 @@
+#!/bin/bash
+# Builds both test apps into out/. The Nokia app is packed inside the A17 app.
+set -e
+cd "$(dirname "$0")"
+unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS
+J8=/usr/lib/jvm/java-8-openjdk-amd64/bin
+J21=/usr/lib/jvm/java-21-openjdk-amd64/bin
+SDK=lib/android-all-16-robolectric-13921718.jar
+RES=lib/android-all-10-robolectric-5803371.jar
+MIDP=lib/cldcapi11-2.0.4.jar:lib/midpapi20-2.0.4.jar:lib/microemu-jsr-135-2.0.4.jar:lib/jsr82.jar
+V=0.3.0
+CODE=3
+# Where the A17 app looks for updates. Empty means it doesn't look.
+UPDATES=${UPDATES:-}
+rm -rf build; mkdir -p build/n build/n2 build/a out
+cmp nokia/src/link/Wire.java android/src/link/Wire.java
+if [ ! -f lib/jsr82.jar ]; then
+  mkdir -p build/j && (cd build/j && unzip -q ../../lib/bluecove-2.1.0.jar 'javax/bluetooth/*' && $J8/jar cf ../../lib/jsr82.jar javax)
+fi
+
+# Nokia
+$J8/javac -nowarn -Xlint:-options -source 1.3 -target 1.3 -encoding UTF-8 -bootclasspath $MIDP -d build/n nokia/src/link/*.java
+cat > build/m.txt <<M
+MIDlet-Name: A17 Link test
+MIDlet-Version: $V
+MIDlet-Vendor: A17 Link
+MIDlet-1: A17 Link test, /icon.png, link.LinkTest
+MIDlet-Icon: /icon.png
+MicroEdition-Configuration: CLDC-1.1
+MicroEdition-Profile: MIDP-2.0
+M
+cp nokia/res/icon.png build/n/
+$J8/jar cfm build/raw.jar build/m.txt -C build/n .
+proguard -injars build/raw.jar -outjars build/A17LinkTest.jar -libraryjars $MIDP \
+  -microedition -target 1.3 -dontobfuscate -dontoptimize -dontnote -keep 'public class link.LinkTest' > build/proguard.txt
+cp build/A17LinkTest.jar out/
+{ grep -v '^$' build/m.txt; echo "MIDlet-Jar-URL: A17LinkTest.jar"; echo "MIDlet-Jar-Size: $(stat -c%s out/A17LinkTest.jar)"; } > out/A17LinkTest.jad
+
+# A17
+mkdir -p build/assets && cp out/A17LinkTest.jar build/assets/
+printf '%s\n%s\n' "$V" "$UPDATES" > build/assets/build.txt
+$J21/javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath $SDK:/usr/lib/jvm/java-8-openjdk-amd64/jre/lib/rt.jar -d build/a $(find android/src -name '*.java')
+# Android has no runtime support for Java 8 lambdas, and the usual tool for this (d8) isn't available here.
+$J8/java -Dretrolambda.inputDir=build/a -Dretrolambda.outputDir=build/a7 -Dretrolambda.classpath=build/a:lib/android-52.jar \
+  -Dretrolambda.bytecodeVersion=51 -jar lib/retrolambda.jar > build/retrolambda.txt 2>&1 || { cat build/retrolambda.txt; exit 1; }
+aapt package -f --version-code $CODE --version-name $V -M android/AndroidManifest.xml -S android/res -A build/assets -I $RES -F build/app.apk
+dalvik-exchange --dex --min-sdk-version=26 --output=build/classes.dex build/a7
+(cd build && aapt add app.apk classes.dex >/dev/null)
+zipalign -f 4 build/app.apk build/aligned.apk
+KEYS=${KEYS:-/mnt/project-files/nokia-app/signing}
+[ -f "$KEYS/key.jks" ] || { echo "The signing key is missing. A new key can't update the app that is already installed."; exit 1; }
+apksigner sign --ks "$KEYS/key.jks" --ks-pass "file:$KEYS/password.txt" --out out/A17LinkTest.apk build/aligned.apk
+rm -f out/*.idsig
+apksigner verify -v out/A17LinkTest.apk | head -5
+cat > out/update.json <<U
+{"code": $CODE, "name": "$V", "file": "A17LinkTest.apk", "sha256": "$(sha256sum out/A17LinkTest.apk | cut -d' ' -f1)"}
+U
+ls -l out

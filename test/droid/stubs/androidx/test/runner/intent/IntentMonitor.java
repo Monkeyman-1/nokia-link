@@ -1,0 +1,2 @@
+package androidx.test.runner.intent;import android.app.*;import android.content.*;import android.os.*;
+public interface IntentMonitor {}

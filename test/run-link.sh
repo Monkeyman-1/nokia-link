@@ -1,0 +1,29 @@
+#!/bin/bash
+# Runs the finished Nokia app against the A17's link code, over emulated Bluetooth. Takes under a minute.
+cd "$(dirname "$0")/.."; unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS
+J=/usr/lib/jvm/java-8-openjdk-amd64/bin; rm -rf build/t test/out; mkdir -p build/t/a build/t/n test/out
+BT=lib/bluecove-2.1.0.jar:lib/bluecove-emu-2.1.0.jar
+ME=lib/microemulator.jar
+$J/javac -encoding UTF-8 -nowarn -d build/t/a -cp $BT android/src/link/*.java test/src/A17Side.java || exit 1
+$J/javac -encoding UTF-8 -nowarn -d build/t/n -cp $BT:$ME:lib/microemu-jsr-135-2.0.4.jar test/src/NokiaSide.java test/src/javax/microedition/media/Manager.java || exit 1
+$J/java -cp $BT com.intel.bluetooth.emu.EmuServer > test/out/radio.txt 2>&1 & R=$!
+trap 'kill $R $A $N 2>/dev/null' EXIT
+sleep 2; mkfifo test/out/a test/out/n
+$J/java -Dbluecove.stack=emulator -cp build/t/a:$BT A17Side $([ "$1" = reverse ] && echo reverse) < test/out/a > test/out/a17.txt 2>&1 & A=$!
+exec 3> test/out/a; sleep 2
+xvfb-run -a $J/java -Djavax.accessibility.assistive_technologies= -Duser.home=$PWD/build/t -Dbluecove.stack=emulator -cp build/t/n:out/A17LinkTest.jar:$BT:$ME:lib/microemu-jsr-135-2.0.4.jar NokiaSide < test/out/n > test/out/nokia.txt 2>&1 & N=$!
+exec 4> test/out/n
+trap "" PIPE; n(){ echo "$*" >&4; }; a(){ echo "$*" >&3; }
+if [ "$1" = silent ]; then
+  # The A17 goes silent; the Nokia should notice, then come back by itself.
+  sleep 6; a mute; sleep 34; n shot s2-back; sleep 1
+elif [ "$1" = reverse ]; then
+  n shot r0-searching; sleep 14; n shot r1-linked; a msg; sleep 1; n shot r2-message; sleep 1
+else
+sleep 6; n shot 1-home; sleep 1; a msg; sleep 1; n shot 2-message; n key -5; a call; sleep 1; n shot 3-call; n key -6; sleep 1; n shot 4-answered; n key -5
+a call; sleep 1; a callend; sleep 1; n shot 5-call-ended; n key 48; sleep 1; n shot 6-find; n key -5; sleep 1
+n key 49; sleep 3; n shot 7-speak; n key -5; sleep 2; n shot 8-heard; n key -5
+a drop; sleep 6; n shot 9-back; sleep 1
+fi
+n quit; a quit; sleep 1
+cat test/out/a17.txt; echo ----; cat test/out/nokia.txt
