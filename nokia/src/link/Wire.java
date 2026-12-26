@@ -25,12 +25,18 @@ public final class Wire {
     public static final int HANG_UP = 'U';
     public static final int FIND = 'F';
     public static final int FIND_STOP = 'f';
-    public static final int VOICE = 'V';    // sound type, then a recording to turn into words. Not used by the Nokia app now
+    public static final int VOICE = 'V';    // fields: sound type, "reply" or "remind". Then a recording to turn into words
     public static final int REPLY_TO = 'W'; // fields: message number, answer
     public static final int CLEAR = 'Z';    // forget all messages
-    public static final int REFRESH = 'r';  // text: "weather", "calendar" or "plan"
+    public static final int REFRESH = 'r';  // text: which news to fetch again, such as "weather"
     public static final int REPORT = 'l';   // text: how something went, for the results on the A17
     public static final int PHOTO = 'O';    // fields: "photo" or "live", how it was taken. Then the picture
+    public static final int REMIND = 'm';   // text: a reminder as it was typed. A spoken one goes as VOICE
+    public static final int REMIND_SAVE = 's'; // fields: what, start such as 202612261830
+    public static final int NOKIA_BATTERY = 'b'; // text: the Nokia's battery in percent
+    public static final int FOUND = 'u';    // someone has stopped the Nokia's ringing
+    public static final int CONTROL = 'd';  // text: which of the A17's controls to press
+    public static final int LENS = 'K';     // text: "on", "off", "next" for the next picture, "png" if it can't show the usual kind, "photo" or "flip"
 
     // A17 to Nokia
     public static final int PONG = 'Q';     // text: number
@@ -55,6 +61,21 @@ public final class Wire {
      *  Start and end are such as 0930. They are empty for all day, and only end is empty when it isn't known.
      *  Or "0" and why there is no plan. */
     public static final int PLAN = 'p';
+
+    /** The A17's own understanding of a reminder, to be checked. Fields: the words, what, start. */
+    public static final int REMIND_CHECK = 'a';
+    /** Fields: "1". Then for each checklist: name, how many lines, the lines. Or "0" and why there are none. */
+    public static final int LISTS = 'k';
+    /** Fields: "1". Then for each note: name, text. Or "0" and why there are none. */
+    public static final int NOTES = 't';
+    /** Fields: "1", day, time. Then for each headline: where from, time, headline, summary. Or "0" and why there is no news. */
+    public static final int NEWS = 'N';
+    public static final int HEARD = 'h';    // text: the words in a spoken answer, to be checked before it is sent
+    public static final int RING = 'i';     // text: "on" or "off", to find the Nokia
+    /** Things to switch on the A17. For each three fields: its own name for it, what to show, how it is now. */
+    public static final int CONTROLS = 'o';
+    public static final int FRAME = 'J';    // a picture from the A17's camera
+    public static final int LENS_SAYS = 'j'; // text: how the A17's camera is doing, or empty
 
     public static final int MAX = 400000;
 

@@ -48,16 +48,16 @@ final class Photos {
         }
         count = 0;
         about = "Photo, " + size;
-        Results.log(c, "Nokia camera: photo of " + size + ", " + how + (save(c, picture) ? "" : ". The gallery didn't take it"));
+        Results.log(c, "Nokia camera: photo of " + size + ", " + how + (save(c, picture, "Nokia", "Pictures/Nokia") ? "" : ". The gallery didn't take it"));
     }
 
-    private static boolean save(Context c, byte[] picture) {
+    static boolean save(Context c, byte[] picture, String name, String folder) {
         boolean png = picture[0] == (byte) 0x89;
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME,
-            "Nokia " + new SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.UK).format(new Date()) + (png ? ".png" : ".jpg"));
+            name + " " + new SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.UK).format(new Date()) + (png ? ".png" : ".jpg"));
         v.put(MediaStore.MediaColumns.MIME_TYPE, png ? "image/png" : "image/jpeg");
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Nokia");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, folder);
         try {
             Uri u = c.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
             if (u == null) return false;

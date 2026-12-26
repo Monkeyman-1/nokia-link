@@ -50,6 +50,72 @@ public class AppTest {
         assertEquals("Send a new copy", org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
         assertFalse(NokiaApp.busy);
     }
+    private static String remind(String words) {
+        java.util.Calendar now = java.util.Calendar.getInstance(); now.clear(); now.set(2026, 11, 26, 10, 20); // a Saturday
+        Reminder r = Reminder.read(words, now);
+        return r.number().substring(4) + " " + r.what;
+    }
+    @Test public void understandsReminders() {
+        String[][] all = {{"Dentist tomorrow at 3pm", "12271500 Dentist"}, {"remind me to call Mum at half past seven tonight", "12261930 Call Mum"},
+            {"Remind me to call the dentist tomorrow at 3 p.m.", "12271500 Call the dentist"}, {"put the bins out on Monday at 7 a.m.", "12280700 Put the bins out"},
+            {"in 20 minutes take the pizza out", "12261040 Take the pizza out"}, {"check the oven in half an hour", "12261050 Check the oven"},
+            {"Buy milk in two hours", "12261220 Buy milk"}, {"Train 15:42", "12261542 Train"}, {"Train at 8", "12262000 Train"}, {"gym at 9:15", "12262115 Gym"},
+            {"Pay rent on the 1st", "01010900 Pay rent"}, {"Birthday 5th of January", "01050900 Birthday"}, {"Car service January 12th at noon", "01121200 Car service"},
+            {"MOT 14/2 at 10am", "02141000 MOT"}, {"meeting next Friday 2 to 3", "01010900 Meeting 2 to 3"}, {"Friday the 5th of February dinner at 7 in the evening", "02051900 Dinner"},
+            {"quarter to nine tomorrow morning school run", "12270845 School run"}, {"tomorrow evening water the plants", "12271800 Water the plants"},
+            {"take the tablets", "12261100 Take the tablets"}, {"return this book tomorrow", "12270900 Return this book"}, {"meet Sam in the evening", "12261800 Meet Sam"},
+            {"Lunch at 12", "12261200 Lunch"}, {"call Jo at five o'clock", "12261700 Call Jo"}, {"day after tomorrow at 07:30 flight", "12280730 Flight"},
+            {"buy 2 lamps for number 12 today at 4", "12261600 Buy 2 lamps for number 12"}, {"tomorrow", "12270900 Reminder"}, {"31/2 odd date", "12261100 31/2 odd date"},
+            {"set a reminder for midnight tonight call", "12270000 Call"}, {"flight at 25:99", "12261100 Flight"}};
+        StringBuilder wrong = new StringBuilder();
+        for (String[] x : all) if (!remind(x[0]).equals(x[1])) wrong.append("\n").append(x[0]).append(" -> ").append(remind(x[0])).append(", not ").append(x[1]);
+        assertEquals("", wrong.toString());
+        assertNull(Reminder.read("  ", java.util.Calendar.getInstance()));
+    }
+    @Test public void savesNothingWithoutPermission() {
+        assertTrue(Reminder.save(RuntimeEnvironment.getApplication(), "x", "202612271500").startsWith("Not saved. Allow"));
+    }
+    @Test public void keepsNotesAndLists() {
+        Context c = RuntimeEnvironment.getApplication();
+        assertEquals("0", link.Wire.split(Pages.forNokia(c, Pages.LISTS), 1)[0]);
+        Pages.put(c, Pages.LISTS, -1, "Home", "Keys\n\n Wallet \nKeys");
+        Pages.put(c, Pages.LISTS, -1, "Home", "Lights");
+        Pages.put(c, Pages.LISTS, -1, "", "Socks\nShoes");
+        Pages.put(c, Pages.LISTS, -1, " ", "");
+        assertArrayEquals(new String[] {"1", "Home", "2", "Keys", "Wallet", "Home 2", "1", "Lights", "Socks", "2", "Socks", "Shoes"}, link.Wire.split(Pages.forNokia(c, Pages.LISTS), 1));
+        Pages.put(c, Pages.LISTS, 0, "Home", "Keys");
+        Pages.delete(c, Pages.LISTS, 1);
+        assertArrayEquals(new String[] {"1", "Home", "1", "Keys", "Socks", "2", "Socks", "Shoes"}, link.Wire.split(Pages.forNokia(c, Pages.LISTS), 1));
+        Pages.put(c, Pages.NOTES, -1, "Hotel", "AB12\nYork");
+        assertArrayEquals(new String[] {"1", "Hotel", "AB12\nYork"}, link.Wire.split(Pages.forNokia(c, Pages.NOTES), 1));
+    }
+    @Test public void readsNewsFeeds() throws Exception {
+        String rss = "<?xml version='1.0' encoding='UTF-8'?><rss xmlns:media='http://m/' version='2.0'><channel><title><![CDATA[BBC News]]></title><image><title>Logo</title></image>"
+            + "<item><title><![CDATA[Snow & ice]]></title><description><![CDATA[Roads <b>closed</b>&nbsp;today]]></description><media:title>No</media:title><pubDate>Sat, 26 Dec 2026 09:30:00 GMT</pubDate></item>"
+            + "<item><title>Second &amp; last</title><pubDate>odd</pubDate></item><item><title></title></item></channel></rss>";
+        java.util.List<News.Item> a = News.read(rss.getBytes("UTF-8"), "BBC UK"), b = News.read(rss.replace("Second", "Other").getBytes("UTF-8"), "");
+        assertEquals(2, a.size());
+        assertEquals("Snow & ice", a.get(0).title); assertEquals("Roads closed today", a.get(0).text); assertEquals(1798277400000L, a.get(0).at);
+        assertEquals("Second & last", a.get(1).title); assertEquals("", a.get(1).text); assertEquals("BBC News", b.get(0).from);
+        java.util.List<News.Item> m = News.mix(java.util.Arrays.asList(a, b));
+        assertEquals(3, m.size());
+        String[] f = link.Wire.split(News.fields(m, new java.util.Date(1798277400000L)), 1);
+        assertEquals(3 + 3 * 4, f.length); assertEquals("BBC UK", f[3]); assertEquals("Snow & ice", f[5]);
+        try { News.read("<html><p>Not found".getBytes(), "x"); } catch (org.xmlpull.v1.XmlPullParserException | java.io.IOException e) { }
+    }
+    @Test public void cameraScreenOpensAndCloses() {
+        Lens l = Robolectric.buildActivity(Lens.class).create().get();
+        assertFalse(l.isFinishing());
+        Bitmap b = Bitmap.createBitmap(186, 248, Bitmap.Config.ARGB_8888);
+        byte[] up = Lens.small(b, 0, false), side = Lens.small(b, 90, false), png = Lens.small(b, 270, true);
+        Bitmap x = BitmapFactory.decodeByteArray(up, 0, up.length), y = BitmapFactory.decodeByteArray(side, 0, side.length);
+        assertEquals(248, x.getHeight()); assertTrue(y.getWidth() <= 240 && y.getWidth() > 235 && y.getHeight() < 185);
+        assertEquals((byte) 0x89, png[0]);
+        android.util.Size s = Lens.best(new android.util.Size[] {new android.util.Size(1920, 1080), new android.util.Size(4000, 3000), new android.util.Size(640, 480), new android.util.Size(1280, 960)}, 1280);
+        assertEquals(1280, s.getWidth());
+        Context c = RuntimeEnvironment.getApplication();
+        for (String w : new String[] {"on", "next", "photo", "flip", "off", "odd"}) Lens.ask(c, w);
+    }
     @Test public void findsCallStyleButtons() {
         Context c = RuntimeEnvironment.getApplication();
         PendingIntent yes = pi("yes"), no = pi("no");

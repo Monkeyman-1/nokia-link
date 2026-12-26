@@ -18,7 +18,15 @@ public final class Session {
         void decline();
         void hangUp();
         void find(boolean ring);
-        void voice(String kind, byte[] sound);
+        /** A recording to turn into words, either an answer to a message or a reminder. */
+        void voice(String kind, boolean answer, byte[] sound);
+        void remind(String words);
+        void saveReminder(String what, String start);
+        /** What to do with this phone's camera, as in Wire.LENS. */
+        void lens(String what);
+        void nokiaBattery(int percent);
+        /** Someone stopped the Nokia's ringing. */
+        void found();
         void replyTo(int message, String text);
         void clearMessages();
         /** The Nokia wants fresh weather or calendar. */
@@ -61,7 +69,20 @@ public final class Session {
                     case Wire.HANG_UP: host.hangUp(); break;
                     case Wire.FIND: host.find(true); break;
                     case Wire.FIND_STOP: host.find(false); break;
-                    case Wire.VOICE: host.voice(w.first(), w.rest()); break;
+                    case Wire.VOICE: {
+                        String[] f = Wire.split(w.first(), 2);
+                        host.voice(f[0], f[1].equals("reply"), w.rest());
+                        break;
+                    }
+                    case Wire.REMIND: host.remind(w.text()); break;
+                    case Wire.REMIND_SAVE: {
+                        String[] f = Wire.split(w.text(), 2);
+                        host.saveReminder(f[0], f[1]);
+                        break;
+                    }
+                    case Wire.NOKIA_BATTERY: host.nokiaBattery(Wire.number(w.text(), -1)); break;
+                    case Wire.FOUND: host.found(); break;
+                    case Wire.LENS: host.lens(w.text()); break;
                     case Wire.REPLY_TO: {
                         String[] f = Wire.split(w.text(), 2);
                         host.replyTo(Wire.number(f[0], -1), f[1]);
@@ -102,7 +123,7 @@ public final class Session {
 
     public boolean message(String who, String what) { return send(Wire.MESSAGE, Wire.pair(who, Wire.text(what))); }
 
-    private boolean send(int type, byte[] body) {
+    public boolean send(int type, byte[] body) {
         try {
             Wire.write(out, type, body);
             return true;

@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout page;
     private TextView state, longest, log;
-    private Button town, calendar;
+    private Button town, calendar, camera, ringer;
     private TextView photoText;
     private ImageView photo;
     private Bitmap shown;
@@ -73,6 +73,10 @@ public class MainActivity extends Activity {
         state = text("", 18, SOFT, false);
         longest = text("", 16, SOFT, false);
 
+        ringer = button("Find my Nokia", v -> with(s -> {
+            s.ringNokia(!s.nokiaRings());
+            refresh();
+        }));
         update = button("Check for an update", v -> checkForUpdate(true));
         update.setVisibility(Update.possible(this) ? View.VISIBLE : View.GONE);
 
@@ -91,9 +95,8 @@ public class MainActivity extends Activity {
 
         heading("Weather and calendar");
         town = button("", v -> askTown());
-        calendar = button("Allow it to read the calendar", v -> {
-            if (!Agenda.allowed(this)) requestPermissions(new String[] {Manifest.permission.READ_CALENDAR}, 3);
-        });
+        calendar = button("Allow it to read the calendar and add reminders", v -> requestPermissions(
+            new String[] {Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR}, 3));
         button("Send events to the Nokia's own calendar", v -> chooseEvents());
         TextView credit = text(Weather.CREDIT, 13, SOFT, false);
         credit.setOnClickListener(v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/"))));
@@ -102,8 +105,15 @@ public class MainActivity extends Activity {
         text("Your usual week. The Nokia shows it hour by hour, together with your calendar.", 15, SOFT, false);
         button("Change the weekly timetable", v -> chooseDay());
 
-        heading("Nokia camera");
-        photoText = text("Press 4 on the Nokia. Photos appear here and in the gallery.", 15, SOFT, false);
+        heading("News, notes and checklists");
+        text("They stay on the Nokia, so you can read them there without this phone.", 15, SOFT, false);
+        button("Choose the news", v -> chooseNews());
+        button("Notes", v -> choosePage(Pages.NOTES));
+        button("Checklists", v -> choosePage(Pages.LISTS));
+
+        heading("Cameras");
+        camera = button("Let the Nokia use this camera", v -> requestPermissions(new String[] {Manifest.permission.CAMERA}, 4));
+        photoText = text("Press 4 on the Nokia. Its own photos appear here and in the gallery.", 15, SOFT, false);
         photo = new ImageView(this);
         photo.setAdjustViewBounds(true);
         photo.setVisibility(View.GONE);
@@ -150,7 +160,9 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         LinkService s = LinkService.live;
-        state.setText(s != null ? s.state()
+        int charge = s == null ? -1 : s.nokiaBattery();
+        ringer.setText(s != null && s.nokiaRings() ? "Stop the ringing" : "Find my Nokia");
+        state.setText(s != null ? s.state() + (charge < 0 ? "" : "\nNokia's battery: " + charge + "%")
             : granted(Manifest.permission.BLUETOOTH_CONNECT) ? "The link is stopped" : "Press button 1 to start");
         long now = s == null ? 0 : s.linkedMs();
         longest.setText("Longest link: " + Results.time(Math.max(now, Results.longest(this)))
@@ -168,7 +180,8 @@ public class MainActivity extends Activity {
         if (NokiaApp.busy) sendApp.setText("Replacing the app on the Nokia. This can take a few minutes");
         String place = Weather.town(this);
         town.setText(place.isEmpty() ? "Choose your town" : "Town: " + place);
-        done(calendar, Agenda.allowed(this));
+        done(calendar, Agenda.allowed(this) && Reminder.allowed(this));
+        done(camera, granted(Manifest.permission.CAMERA));
         if (shown != Photos.last) {
             shown = Photos.last;
             photo.setImageBitmap(shown);
@@ -431,6 +444,72 @@ public class MainActivity extends Activity {
         toast(lost == 0 ? "Saved" : lost + (lost == 1 ? " line has" : " lines have") + " no clear time, so the Nokia won't show " + (lost == 1 ? "it" : "them"));
         if (LinkService.live != null) LinkService.live.tellNews();
         chooseDay();
+    }
+
+    private void chooseNews() {
+        String[] names = new String[News.FEEDS.length];
+        boolean[] on = new boolean[names.length];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = News.FEEDS[i][0];
+            on[i] = News.on(this, i);
+        }
+        new AlertDialog.Builder(this).setTitle("News on the Nokia")
+            .setMultiChoiceItems(names, on, (d, n, yes) -> News.on(this, n, yes))
+            .setNeutralButton("Another feed", (d, w) -> ownNews())
+            .setPositiveButton("Done", null)
+            .setOnDismissListener(d -> { if (LinkService.live != null) LinkService.live.tellNews(); }).show();
+    }
+
+    private void ownNews() {
+        LinearLayout f = form();
+        EditText e = field(f, "The web address of an RSS feed. Leave it empty for none.", News.own(this),
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        dialog("Another news feed", f, () -> {
+            String s = e.getText().toString().trim();
+            if (s.startsWith("http://")) s = "https" + s.substring(4);
+            if (!s.isEmpty() && !s.startsWith("https://")) s = "https://" + s;
+            News.own(this, s);
+            if (LinkService.live != null) LinkService.live.tellNews();
+        }).show();
+    }
+
+    private void choosePage(String kind) {
+        boolean notes = kind.equals(Pages.NOTES);
+        List<String[]> all = Pages.all(this, kind);
+        String[] names = new String[all.size()];
+        for (int i = 0; i < names.length; i++) names[i] = all.get(i)[0];
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(notes ? "Notes" : "Checklists")
+            .setItems(names, (d, n) -> editPage(kind, n)).setNegativeButton("Close", null);
+        if (names.length < Pages.MOST) b.setPositiveButton(notes ? "New note" : "New checklist", (d, w) -> editPage(kind, -1));
+        b.show();
+    }
+
+    private void editPage(String kind, int at) {
+        boolean notes = kind.equals(Pages.NOTES);
+        String[] now = at < 0 ? new String[] {"", ""} : Pages.all(this, kind).get(at);
+        LinearLayout f = form();
+        EditText name = field(f, "Name", now[0], InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        EditText text = field(f, notes ? "Note" : "One thing on each line", now[1],
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        text.setMinLines(4);
+        ScrollView s = new ScrollView(this);
+        s.addView(f);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(notes ? "Note" : "Checklist").setView(s).setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", (d, w) -> {
+                Pages.put(this, kind, at, name.getText().toString(), text.getText().toString());
+                pagesChanged(kind);
+            });
+        if (at >= 0) b.setNeutralButton("Delete", (d, w) -> new AlertDialog.Builder(this).setTitle("Delete " + now[0] + "?")
+            .setMessage("It goes from the Nokia too.").setNegativeButton("Keep", null).setPositiveButton("Delete", (x, y) -> {
+                Pages.delete(this, kind, at);
+                pagesChanged(kind);
+            }).show());
+        b.show();
+    }
+
+    private void pagesChanged(String kind) {
+        if (LinkService.live != null) LinkService.live.tellNews();
+        choosePage(kind);
     }
 
     private void editReplies() {

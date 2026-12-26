@@ -1,5 +1,6 @@
 package link;
 
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -19,6 +20,7 @@ import javax.microedition.io.StreamConnectionNotifier;
 import javax.microedition.lcdui.Display;
 import javax.microedition.media.Manager;
 import javax.microedition.media.Player;
+import javax.microedition.media.control.RecordControl;
 import javax.microedition.media.control.VideoControl;
 import javax.microedition.rms.RecordStore;
 
@@ -171,6 +173,7 @@ final class Phone implements Runnable, DiscoveryListener {
             if (address != null) save(ADDRESS, address);
             say("Linked to the A17");
             screen.linked();
+            batterySent = -1;
             handle(first);
             while (running) handle(Wire.read(i));
         } catch (IOException e) {
@@ -217,6 +220,38 @@ final class Phone implements Runnable, DiscoveryListener {
             case Wire.PLAN:
                 screen.plan(w.text());
                 save(PLAN, w.text());
+                break;
+            case Wire.LISTS:
+                screen.lists(w.text());
+                save(LISTS, w.text());
+                break;
+            case Wire.NOTES:
+                screen.pages(w.text());
+                save(NOTES, w.text());
+                break;
+            case Wire.NEWS:
+                screen.news(w.text());
+                save(NEWS, w.text());
+                break;
+            case Wire.HEARD:
+                screen.heard(w.text());
+                break;
+            case Wire.RING:
+                if (w.text().equals("off")) screen.found();
+                else if (screen.rung()) ring();
+                else sendLater(Wire.FOUND);
+                break;
+            case Wire.CONTROLS:
+                screen.controls(Wire.split(w.text(), 1));
+                break;
+            case Wire.REMIND_CHECK:
+                screen.check(Wire.split(w.text(), 3));
+                break;
+            case Wire.FRAME:
+                screen.frame(w.body);
+                break;
+            case Wire.LENS_SAYS:
+                screen.lensSays(w.text());
                 break;
             case Wire.CALL:
                 screen.call(w.text());
@@ -283,6 +318,8 @@ final class Phone implements Runnable, DiscoveryListener {
                     close();
                 } else {
                     send(Wire.PING, Wire.text(String.valueOf(++n)));
+                    int now = battery();
+                    if (now >= 0 && now != batterySent && send(Wire.NOKIA_BATTERY, Wire.text("" + now))) batterySent = now;
                 }
             }
             screen.repaint();
@@ -470,7 +507,7 @@ final class Phone implements Runnable, DiscoveryListener {
         }
         new Thread(new Runnable() {
             public void run() {
-                while (running && screen.ringing()) {
+                while (running && screen.loud()) {
                     display.vibrate(700);
                     display.flashBacklight(1200);
                     pause(1500);
@@ -485,6 +522,75 @@ final class Phone implements Runnable, DiscoveryListener {
             ringer = null;
         }
         display.vibrate(0);
+    }
+
+    // ---- Recording an answer or a reminder ----
+
+    static final int RECORD_MS = 30000;
+    private static final String[] SOUNDS = {"capture://audio?encoding=audio/amr", "capture://audio?encoding=amr",
+        "capture://audio", "capture://audio?encoding=pcm&rate=8000&bits=16&channels=1"};
+    private volatile boolean enough, dropped, recording;
+
+    void finishRecording() { enough = true; }
+
+    void dropRecording() {
+        dropped = true;
+        enough = true;
+    }
+
+    /** Records and sends it to the A17. False if the last one is still finishing. */
+    synchronized boolean record(final boolean answer) {
+        if (recording) return false;
+        recording = true;
+        enough = false;
+        dropped = false;
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    String trouble = recordNow(answer);
+                    if (!dropped) screen.recorded(trouble);
+                } finally {
+                    recording = false;
+                }
+            }
+        }).start();
+        return true;
+    }
+
+    /** Returns what went wrong, or null. */
+    private String recordNow(boolean answer) {
+        String why = "";
+        for (int i = 0; i < SOUNDS.length; i++) {
+            Player p = null;
+            try {
+                p = Manager.createPlayer(SOUNDS[i]);
+                p.realize();
+                RecordControl rc = (RecordControl) p.getControl("RecordControl");
+                if (rc == null) throw new IOException("no recorder");
+                ByteArrayOutputStream sound = new ByteArrayOutputStream();
+                rc.setRecordStream(sound);
+                rc.startRecord();
+                p.start();
+                long began = System.currentTimeMillis();
+                screen.recording(began);
+                while (running && !enough && System.currentTimeMillis() - began < RECORD_MS) pause(100);
+                rc.commit();
+                String kind = rc.getContentType();
+                p.close();
+                p = null;
+                if (dropped) return null;
+                byte[] data = sound.toByteArray();
+                if (data.length == 0) throw new IOException("empty recording");
+                return send(Wire.VOICE, Wire.pair(Wire.fields(new String[] {kind, answer ? "reply" : "remind"}), data)) ? null : "The link dropped before it was sent.";
+            } catch (SecurityException e) {
+                return "Recording was not allowed.";
+            } catch (Throwable e) {
+                why = message(e);
+            } finally {
+                if (p != null) p.close();
+            }
+        }
+        return "The Nokia can't record: " + why;
     }
 
     // ---- Camera ----
@@ -613,9 +719,29 @@ final class Phone implements Runnable, DiscoveryListener {
 
     // ---- Small things ----
 
+    private volatile int batterySent = -1;
+
+    /** In percent, or -1 if this phone doesn't tell. */
+    static int battery() {
+        String s = System.getProperty("com.nokia.mid.batterylevel");
+        if (s == null) return -1;
+        int n = 0, digits = 0;
+        for (int i = 0; i < s.length() && digits < 3; i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') {
+                n = n * 10 + c - '0';
+                digits++;
+            } else if (digits > 0) {
+                break;
+            }
+        }
+        return digits == 0 || n > 100 ? -1 : n;
+    }
+
     private String about() {
         return System.getProperty("microedition.platform")
             + "; records " + System.getProperty("audio.encodings")
+            + "; battery " + System.getProperty("com.nokia.mid.batterylevel")
             + "; memory " + Runtime.getRuntime().totalMemory() / 1024 + " KB"
             + "; version " + app.getAppProperty("MIDlet-Version")
             + "; last closed " + lastClose
@@ -638,7 +764,8 @@ final class Phone implements Runnable, DiscoveryListener {
     }
 
     private static final String ADDRESS = "a17v2", GOODBYE = "bye", CONFIG = "config", CHOICES = "choices",
-        WEATHER = "weather", CALENDAR = "calendar", GYM = "gym", DIARY = "diary", PLAN = "plan";
+        WEATHER = "weather", CALENDAR = "calendar", GYM = "gym", DIARY = "diary", PLAN = "plan",
+        LISTS = "lists", TICKS = "ticks", NOTES = "notes", NEWS = "news";
 
     String config() { return load(CONFIG); }
 
@@ -664,6 +791,16 @@ final class Phone implements Runnable, DiscoveryListener {
     String gym() { return load(GYM); }
 
     void gym(String s) { save(GYM, s); }
+
+    String lists() { return load(LISTS); }
+
+    String pages() { return load(NOTES); }
+
+    String news() { return load(NEWS); }
+
+    String ticks() { return load(TICKS); }
+
+    void ticks(String s) { save(TICKS, s); }
 
     String choices() { return load(CHOICES); }
 

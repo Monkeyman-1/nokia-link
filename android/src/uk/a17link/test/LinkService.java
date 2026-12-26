@@ -196,7 +196,10 @@ public class LinkService extends Service implements Session.Host {
         new Thread(() -> {
             quietly(Wire.CALENDAR, Agenda.forNokia(this));
             quietly(Wire.PLAN, Plan.forNokia(this));
+            quietly(Wire.LISTS, Pages.forNokia(this, Pages.LISTS));
+            quietly(Wire.NOTES, Pages.forNokia(this, Pages.NOTES));
             quietly(Wire.WEATHER, Weather.forNokia(this));
+            quietly(Wire.NEWS, News.forNokia(this));
         }, "news").start();
     }
 
@@ -287,7 +290,12 @@ public class LinkService extends Service implements Session.Host {
             if (session == s) {
                 session = null;
                 linkedAt = 0;
-                main.post(() -> find(false));
+                nokiaBattery = -1;
+                nokiaRings = false;
+                main.post(() -> {
+                    find(false);
+                    Lens.ask(this, "off");
+                });
             }
         }
         Results.linkLasted(this, ms);
@@ -344,19 +352,63 @@ public class LinkService extends Service implements Session.Host {
         }
     }
 
-    @Override public void voice(String kind, byte[] sound) {
+    @Override public void voice(String kind, boolean answer, byte[] sound) {
         long arrived = SystemClock.elapsedRealtime();
         Results.log(this, "Recording arrived: " + sound.length / 1024 + " KB, " + kind);
-        hear(sound, arrived);
-    }
-
-    /** Turns a recording into words. Null means the last one again. */
-    void hear(byte[] sound, long since) {
-        main.post(() -> speech.listen(sound, this::tell, heard -> {
-            Results.log(this, "Answer after " + (SystemClock.elapsedRealtime() - since) / 100 / 10.0 + " s");
-            reply(heard);
+        main.post(() -> speech.listen(sound, x -> { }, heard -> {
+            Results.log(this, "Words after " + (SystemClock.elapsedRealtime() - arrived) / 100 / 10.0 + " s");
+            if (Speech.failed(heard)) tell(heard);
+            else if (answer) quietly(Wire.HEARD, heard);
+            else remind(heard);
         }));
     }
+
+    // ---- Reminders and the camera ----
+
+    @Override public void remind(String words) {
+        Reminder r = Reminder.read(words, java.util.Calendar.getInstance());
+        if (r == null) tell("There was nothing in it.");
+        else quietly(Wire.REMIND_CHECK, Wire.fields(new String[] {words, r.what, r.number()}));
+    }
+
+    @Override public void saveReminder(String what, String start) {
+        String how = Reminder.save(this, what, start);
+        Results.log(this, "Reminder: " + (how.startsWith("Saved") ? "saved" : how));
+        tell(how);
+        if (how.startsWith("Saved")) tellNews();
+    }
+
+    private static final int LOW = 15, NOT_LOW = 25, LOW_NOTE = 8;
+    private volatile int nokiaBattery = -1;
+    private boolean toldLow;
+    private volatile boolean nokiaRings;
+
+    /** In percent, or -1 while it isn't known. */
+    int nokiaBattery() { return isLinked() ? nokiaBattery : -1; }
+
+    @Override public void nokiaBattery(int percent) {
+        nokiaBattery = percent;
+        if (percent > NOT_LOW) toldLow = false;
+        if (percent < 0 || percent > LOW || toldLow) return;
+        toldLow = true;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("battery", "Nokia's battery is low", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.notify(LOW_NOTE, new Notification.Builder(this, "battery").setSmallIcon(android.R.drawable.ic_lock_idle_low_battery)
+            .setContentTitle("Charge the Nokia").setContentText("Its battery is at " + percent + "%").setAutoCancel(true).build());
+    }
+
+    boolean nokiaRings() { return isLinked() && nokiaRings; }
+
+    void ringNokia(boolean on) {
+        nokiaRings = on;
+        quietly(Wire.RING, on ? "on" : "off");
+    }
+
+    @Override public void found() { nokiaRings = false; }
+
+    @Override public void lens(String what) { main.post(() -> Lens.ask(this, what)); }
+
+    void frame(byte[] picture) { post(s -> s.send(Wire.FRAME, picture)); }
 
     /** Like reply, but not worth a line in the results. */
     private void tell(String text) {

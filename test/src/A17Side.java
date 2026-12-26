@@ -29,6 +29,10 @@ public class A17Side {
                     c.addAll(java.util.Arrays.asList("1", t, "10:35"));
                     String[][] e = {{"0", "12:30", "Dentist", "High Street 4"}, {"0", "18:00", "Gym", ""}, {"1", "All day", "Mum's birthday", ""}, {"4", "09:00", "Train to London", "Platform 3"}};
                     for (String[] x : e) { java.util.Date y = new java.util.Date(now + Integer.parseInt(x[0]) * day); String b = d.format(y), t0 = x[1].startsWith("All") ? "0000" : x[1].replace(":", ""); c.addAll(java.util.Arrays.asList(b, nm.format(y), x[1], x[2], x[3], b + t0, b + (t0.equals("0000") ? "2359" : t0))); }
+                    s.send(Wire.LISTS, Wire.fields(new String[] {"1", "Leaving the house", "5", "Keys", "Wallet", "Lights off", "Back door locked", "Phone charger and headphones", "Packing", "2", "Socks", "Passport"}));
+                    s.send(Wire.NOTES, Wire.fields(new String[] {"1", "Hotel", "Booking AB12CD\n14 Station Road, York\nCheck in from 15:00", "Boiler", "Pressure 1.5 bar"}));
+                    s.send(Wire.NEWS, Wire.fields(new String[] {"1", t, "10:35", "BBC Top stories", "10:12", "Heavy snow closes roads across the north as thousands travel home", "Drivers are asked to delay their journeys until Sunday. Gritting teams worked through the night, and trains between York and Leeds are running every hour.",
+                        "BBC Technology", "09:40", "Old phones make a comeback", "Sales of button phones have risen for the third year.", "BBC UK", "25 Dec", "Swimmers brave the sea on Christmas Day", "", "BBC Sport", "25 Dec", "Late goal settles the derby", "It finished 2-1."}));
                     s.send(Wire.WEATHER, Wire.fields(w.toArray(new String[0]))); java.util.List<String> p = new java.util.ArrayList<>(java.util.Arrays.asList("1"));
                     String[][] q = {{"0", "", "", "Bin day", "", "1"}, {"0", "0000", "0700", "Sleep", "", ""}, {"0", "0700", "0900", "Breakfast", "", ""}, {"0", "0900", "1230", "Work on the garden shed", "Home", ""},
                         {"0", "1230", "1300", "Dentist", "High Street 4", "1"}, {"0", "1300", "1800", "Work", "", ""}, {"0", "1800", "1930", "Gym", "", "1"}, {"0", "2230", "", "Bed", "", ""}, {"1", "1000", "1100", "Shopping", "", ""}};
@@ -38,6 +42,8 @@ public class A17Side {
                 if (l.startsWith("gone ")) s.send(Wire.NOTE_GONE, l.substring(5));
                 if (l.equals("call")) s.send(Wire.CALL, "Sam");
                 if (l.equals("incall")) s.send(Wire.IN_CALL, "Sam");
+                if (l.equals("ring")) s.send(Wire.RING, "on");
+                if (l.equals("controls")) s.send(Wire.CONTROLS, Wire.fields(new String[] {"torch", "Torch", "Off", "quiet", "Silent", "On"}));
                 if (l.equals("callend")) s.send(Wire.CALL_END, "");
                 if (l.equals("drop")) s.close();
                 if (l.equals("mute")) out2.muted = true;
@@ -65,9 +71,15 @@ public class A17Side {
             public void decline() { log("DECLINE"); }
             public void hangUp() { log("HANG UP"); s.send(Wire.CALL_END, ""); }
             public void find(boolean r) { log("FIND " + r); }
-            public void voice(String k, byte[] b) {
+            public void nokiaBattery(int p) { log("BATTERY " + p); }
+            public void found() { log("FOUND"); }
+            public void remind(String t) { log("REMIND " + t); s.send(Wire.REMIND_CHECK, Wire.fields(new String[] {t, "Call the dentist about the appointment", "202612311500"})); }
+            public void saveReminder(String t, String at) { log("SAVE " + t + " " + at); s.send(Wire.REPLY, "Saved in your A17's calendar.\n\n" + t); }
+            public void lens(String t) { log("LENS " + t); if (t.equals("on") || t.equals("next") && shown++ < 3) { s.send(Wire.LENS_SAYS, ""); s.send(Wire.FRAME, scene()); }
+                if (t.equals("photo")) s.send(Wire.LENS_SAYS, "Saved on your A17"); }
+            public void voice(String k, boolean answer, byte[] b) {
                 int bad = 0; for (int j = 0; j < b.length; j++) if (b[j] != (byte) (j * 7)) bad++;
-                log("VOICE " + k + " " + b.length + " bytes, wrong " + bad); s.send(Wire.REPLY, "What can I cook with eggs"); }
+                log("VOICE " + k + " " + b.length + " bytes, wrong " + bad); if (answer) s.send(Wire.HEARD, "Yes, I will be there at eight, shall I bring anything?"); else remind("call the dentist tomorrow at 3 pm"); }
             public void replyTo(int n, String t) { log("REPLY TO " + n + " " + t); s.send(Wire.REPLY, "Sent to Sam"); }
             public void report(String s) { log("REPORT " + s); }
             public void refresh(String what) { log("REFRESH " + what); }
@@ -75,6 +87,12 @@ public class A17Side {
             public void photo(boolean l, String how, byte[] b) { log("PHOTO " + (l ? "live " : "") + b.length + " " + how); }
             public void ended(Session n, long ms) { log("ended after " + ms / 1000 + "s"); }
         })::run).start();
+    }
+    static int shown;
+    static byte[] scene() {
+        java.awt.image.BufferedImage i = new java.awt.image.BufferedImage(186, 248, 1); java.awt.Graphics2D g = i.createGraphics();
+        g.setPaint(new java.awt.GradientPaint(0, 0, java.awt.Color.ORANGE, 0, 248, new java.awt.Color(40, 90, 60))); g.fillRect(0, 0, 186, 248);
+        ByteArrayOutputStream o = new ByteArrayOutputStream(); try { javax.imageio.ImageIO.write(i, "jpg", o); } catch (IOException e) { throw new RuntimeException(e); } return o.toByteArray();
     }
     static volatile Muted out2;
     /** A link that looks open but carries nothing back, as happens at the edge of range. */
