@@ -56,7 +56,7 @@ final class Speech {
                 byte[] pcm = decode(file(c).getPath());
                 int peak = peak(pcm);
                 Results.log(c, "Recording: " + pcm.length / (RATE / 5) / 10.0 + " s long, loudest point "
-                    + peak * 100 / 32768 + "%");
+                    + peak * 100 / 32768 + "%, too loud for " + tooLoud(pcm) + "% of the time");
                 if (peak < 200) {
                     main.post(() -> done.accept("The recording is silent"));
                     return;
@@ -73,6 +73,18 @@ final class Speech {
         int most = 0;
         for (int i = 0; i < pcm.length / 2; i++) most = Math.max(most, Math.abs(sample(pcm, i)));
         return most;
+    }
+
+    /** The share of tenths of a second in which the microphone was at its limit, in percent. */
+    static int tooLoud(byte[] pcm) {
+        int step = RATE / 10, all = 0, hit = 0;
+        for (int from = 0; from + step <= pcm.length / 2; from += step) {
+            int limit = 0;
+            for (int i = from; i < from + step; i++) if (Math.abs(sample(pcm, i)) > 32000) limit++;
+            all++;
+            if (limit > 5) hit++;
+        }
+        return all == 0 ? 0 : hit * 100 / all;
     }
 
     /** Quiet recordings are brought up to a normal level, but never more than 12 times. */
@@ -176,34 +188,43 @@ final class Speech {
 
     // ---- Recognisers ----
 
-    /** One recogniser to try, and whether to feed it no faster than speech. */
+    /**
+     * One recogniser to try. "whole" asks it to go on past pauses until the recording ends;
+     * without that it stops at the first pause. "slow" feeds it no faster than speech.
+     */
     private static final class Way {
         final String name;
         final ComponentName service; // null for the two that Android picks
         final boolean onDevice;
+        final boolean whole;
         final boolean slow;
 
-        Way(String name, ComponentName service, boolean onDevice, boolean slow) {
+        Way(String name, ComponentName service, boolean onDevice, boolean whole, boolean slow) {
             this.name = name;
             this.service = service;
             this.onDevice = onDevice;
+            this.whole = whole;
             this.slow = slow;
         }
 
-        String id() { return name + (slow ? ", at talking speed" : ""); }
+        String id() { return name + (whole ? ", past pauses" : "") + (slow ? ", at talking speed" : ""); }
     }
 
     private List<Way> ways() {
         List<Way> all = new ArrayList<>();
         if (Build.VERSION.SDK_INT < 33) return all;
         for (int slow = 0; slow < 2; slow++) {
-            if (SpeechRecognizer.isOnDeviceRecognitionAvailable(c)) all.add(new Way("on this phone", null, true, slow == 1));
-            for (ResolveInfo r : c.getPackageManager().queryIntentServices(new Intent(RecognitionService.SERVICE_INTERFACE), 0)) {
-                ComponentName n = new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name);
-                all.add(new Way(r.serviceInfo.packageName, n, false, slow == 1));
+            for (int whole = 1; whole >= 0; whole--) {
+                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(c)) {
+                    all.add(new Way("on this phone", null, true, whole == 1, slow == 1));
+                }
+                for (ResolveInfo r : c.getPackageManager().queryIntentServices(new Intent(RecognitionService.SERVICE_INTERFACE), 0)) {
+                    ComponentName n = new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name);
+                    all.add(new Way(r.serviceInfo.packageName, n, false, whole == 1, slow == 1));
+                }
             }
         }
-        String best = c.getSharedPreferences("speech", 0).getString("best", "");
+        String best = c.getSharedPreferences("speech", 0).getString("best way", "");
         for (int i = 0; i < all.size(); i++) {
             if (all.get(i).id().equals(best)) all.add(0, all.remove(i));
         }
@@ -218,9 +239,9 @@ final class Speech {
         Way w = ways.get(at);
         progress.accept("Listening, try " + (at + 1) + " of " + ways.size());
         attempt(w, pcm, (words, trouble) -> {
-            Results.log(c, "Recogniser " + w.id() + ": " + (words != null ? "heard \"" + words + "\"" : trouble));
+            Results.log(c, "Recogniser " + w.id() + ": " + (words != null ? "heard \"" + words + "\"" + trouble : trouble));
             if (words != null) {
-                c.getSharedPreferences("speech", 0).edit().putString("best", w.id()).apply();
+                c.getSharedPreferences("speech", 0).edit().putString("best way", w.id()).apply();
                 done.accept(words);
             } else {
                 // A short rest, because a recogniser that has just been closed refuses the next caller.
@@ -244,6 +265,7 @@ final class Speech {
         int[] sent = {0};
         boolean[] over = {false};
         String[] partial = {""};
+        StringBuilder segments = new StringBuilder(); // the finished parts, one for each stretch of speech
         BiConsumer<String, String> once = (words, trouble) -> {
             if (over[0]) return;
             over[0] = true;
@@ -254,23 +276,35 @@ final class Speech {
             String took = ", after taking " + (int) (100L * sent[0] / pcm.length) + "% of the recording";
             // One that doesn't read the recording listens to this phone's own microphone instead.
             if (words != null && !read) end.accept(null, "ignored the recording" + took);
-            else end.accept(words, trouble + took);
+            else end.accept(words, (words == null ? trouble : "") + took);
         };
         ear.setRecognitionListener(new RecognitionListener() {
             private String best(Bundle b) {
                 ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 return r == null || r.isEmpty() || r.get(0) == null ? "" : r.get(0).trim();
             }
+            private void add(String more) {
+                partial[0] = "";
+                if (more.isEmpty()) return;
+                if (segments.length() > 0) segments.append(' ');
+                segments.append(more);
+            }
+            @Override public void onSegmentResults(Bundle b) { add(best(b).isEmpty() ? partial[0] : best(b)); }
+            @Override public void onEndOfSegmentedSession() {
+                add(partial[0]);
+                once.accept(segments.length() == 0 ? null : segments.toString(), "no words");
+            }
             @Override public void onResults(Bundle b) {
-                String s = best(b).isEmpty() ? partial[0] : best(b);
-                once.accept(s.isEmpty() ? null : s, "no words");
+                add(best(b).isEmpty() ? partial[0] : best(b));
+                once.accept(segments.length() == 0 ? null : segments.toString(), "no words");
             }
             @Override public void onPartialResults(Bundle b) {
                 if (!best(b).isEmpty()) partial[0] = best(b);
             }
             @Override public void onError(int code) {
-                if (!partial[0].isEmpty()) {
-                    once.accept(partial[0], "");
+                add(partial[0]);
+                if (segments.length() > 0) {
+                    once.accept(segments.toString(), "");
                     return;
                 }
                 if (w.onDevice && code == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
@@ -293,13 +327,18 @@ final class Speech {
             @Override public void onEvent(int t, Bundle b) { }
         });
         try {
-            ear.startListening(ask(pipe[0]));
+            Intent i = ask(pipe[0]);
+            if (w.whole) i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
+            ear.startListening(i);
         } catch (RuntimeException e) {
             once.accept(null, "refused: " + e);
             return;
         }
         long length = pcm.length * 1000L / (RATE * 2);
-        main.postDelayed(() -> once.accept(partial[0].isEmpty() ? null : partial[0], "no answer"),
+        main.postDelayed(() -> {
+                String heard = (segments + " " + partial[0]).trim();
+                once.accept(heard.isEmpty() ? null : heard, "no answer");
+            },
             8000 + (w.slow ? length : 0));
         new Thread(() -> {
             try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {

@@ -119,24 +119,42 @@ public class AppTest {
             if (i < failures) {
                 ear.triggerOnError(11);
             } else {
+                // The simulator's pipe is a file, which looks finished until everything is written.
+                for (Thread t : Thread.getAllStackTraces().keySet()) if (t.getName().equals("speech")) t.join(5000);
                 java.io.InputStream in = new java.io.FileInputStream(p.getFileDescriptor());
                 assertArrayEquals(wav, in.readAllBytes());
-                android.os.Bundle b = new android.os.Bundle();
-                b.putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, new java.util.ArrayList<>(java.util.List.of("hello")));
-                ear.triggerOnResults(b);
+                if (ear.getLastRecognizerIntent().hasExtra("android.speech.extra.SEGMENTED_SESSION")) {
+                    ear.triggerOnSegmentResults(words("that did not work"));
+                    ear.triggerOnPartialResults(words("I am on"));
+                    ear.triggerOnSegmentResults(words("I am on version three"));
+                    ear.triggerOnEndOfSegmentedSession();
+                } else {
+                    ear.triggerOnResults(words("hello"));
+                }
             }
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
         }
         System.out.println(Results.report(c, 0));
         return said[0];
     }
+    private static android.os.Bundle words(String s) {
+        android.os.Bundle b = new android.os.Bundle();
+        b.putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, new java.util.ArrayList<>(java.util.List.of(s)));
+        return b;
+    }
+    @Test public void measuresOverload() {
+        byte[] b = new byte[6400];
+        assertEquals(0, Speech.tooLoud(b));
+        for (int i = 0; i < 100; i++) b[2 * i + 1] = 127;
+        assertEquals(50, Speech.tooLoud(b));
+    }
     private static byte[] tone() {
         byte[] b = new byte[200000];
         for (int i = 0; i < b.length; i++) b[i] = (byte) (i * 3);
         return b;
     }
-    @Test public void hearsTheRecording() throws Exception { assertEquals("hello", hear(0)); }
-    @Test public void triesTheNextRecogniser() throws Exception { assertEquals("hello", hear(1)); }
+    @Test public void hearsPastPauses() throws Exception { assertEquals("that did not work I am on version three", hear(0)); }
+    @Test public void triesTheNextRecogniser() throws Exception { assertEquals("hello", hear(2)); }
     @Test public void saysSoWhenNoneWork() throws Exception {
         assertEquals("None of the A17's recognisers understood it", hear(99));
     }
