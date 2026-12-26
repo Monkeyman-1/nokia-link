@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
             Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         battery = button("4. Keep the link awake", v -> open(new Intent(
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))));
-        sendApp = button("5. Send the Nokia app by Bluetooth", v -> sendNokiaApp());
+        sendApp = button("5. Send the Nokia app by Bluetooth", v -> updateNokia());
 
         heading("Messages");
         button("Change the saved replies", v -> editReplies());
@@ -165,6 +165,7 @@ public class MainActivity extends Activity {
         if (!nokia.isEmpty() && !nokia.equals(Update.nokiaVersion(this))) {
             sendApp.setText("5. The Nokia has version " + nokia + ". Send it " + Update.nokiaVersion(this));
         }
+        if (NokiaApp.busy) sendApp.setText("Replacing the app on the Nokia. This can take a few minutes");
         String place = Weather.town(this);
         town.setText(place.isEmpty() ? "Choose your town" : "Town: " + place);
         done(calendar, Agenda.allowed(this));
@@ -234,6 +235,40 @@ public class MainActivity extends Activity {
                 Results.log(MainActivity.this, "Choosing the Nokia failed: " + why);
             }
         }, main);
+    }
+
+    /** A Nokia that has the app gets it replaced. Sending it again would leave two copies there. */
+    private void updateNokia() {
+        if (NokiaApp.busy) return;
+        if (Results.nokiaVersion(this).isEmpty() || !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+            sendNokiaApp();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Update the Nokia app")
+            .setMessage("Close A17 Link on the Nokia with its red key first. Say yes if the Nokia asks to connect.\n\n"
+                + "\"Replace it\" puts the new app in place of the old one and deletes any other copies of A17 Link. "
+                + "Nothing else on the Nokia is touched, and the old app stays until the new one is safely there.")
+            .setPositiveButton("Replace it", (d, w) -> replaceNokiaApp())
+            .setNeutralButton("Send a new copy", (d, w) -> sendNokiaApp())
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private void replaceNokiaApp() {
+        LinkService s = LinkService.live;
+        if (s != null && s.isLinked()) {
+            toast("A17 Link is still open on the Nokia. Close it with the red key, then try again");
+            return;
+        }
+        NokiaApp.replace(getApplicationContext(), (replaced, said) -> {
+            if (isFinishing() || isDestroyed()) return;
+            refresh();
+            AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(replaced ? "Replaced" : "Not replaced")
+                .setMessage(replaced ? "Open A17 Link on the Nokia to use the new version." : said
+                    + ".\n\nYou can send a new copy instead, and delete the old one on the Nokia.");
+            if (!replaced) b.setNeutralButton("Send a new copy", (d, w) -> sendNokiaApp());
+            b.setPositiveButton("OK", null).show();
+        });
+        refresh();
     }
 
     private void sendNokiaApp() {

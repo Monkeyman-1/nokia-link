@@ -33,6 +33,23 @@ public class AppTest {
     }
     private PendingIntent pi(String s) { return PendingIntent.getBroadcast(RuntimeEnvironment.getApplication(), s.hashCode(), new Intent(s), PendingIntent.FLAG_IMMUTABLE); }
 
+    @Test public void offersToReplaceTheNokiaApp() {
+        Context c = RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT);
+        Results.nokiaVersion(c, "1.0");
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        ViewGroup page = (ViewGroup) ((ViewGroup) ((ViewGroup) a.findViewById(android.R.id.content)).getChildAt(0)).getChildAt(0);
+        for (int i = 0; i < page.getChildCount(); i++) if (page.getChildAt(i) instanceof android.widget.Button b
+            && b.getText().toString().startsWith("5.")) b.performClick();
+        AlertDialog d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Replace it", d.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+        d.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        for (int i = 0; i < 100 && NokiaApp.busy; i++) android.os.SystemClock.sleep(50);
+        for (int i = 0; i < 100 && !Results.report(c, 0).contains("No Nokia is paired"); i++) try { Thread.sleep(50); } catch (InterruptedException e) { }
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals("Send a new copy", org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
+        assertFalse(NokiaApp.busy);
+    }
     @Test public void findsCallStyleButtons() {
         Context c = RuntimeEnvironment.getApplication();
         PendingIntent yes = pi("yes"), no = pi("no");

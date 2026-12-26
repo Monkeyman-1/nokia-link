@@ -123,7 +123,7 @@ public class LinkService extends Service implements Session.Host {
         String last = "";
         while (running) {
             SystemClock.sleep(9000);
-            if (!running || isLinked()) continue;
+            if (!running || isLinked() || NokiaApp.busy) continue;
             String how;
             BluetoothSocket c = null;
             try {
