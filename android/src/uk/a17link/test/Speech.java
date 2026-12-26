@@ -61,12 +61,92 @@ final class Speech {
                     main.post(() -> done.accept("The recording is silent"));
                     return;
                 }
-                byte[] ready = padded(louder(pcm, peak));
-                main.post(() -> next(ways(), 0, ready, progress, done));
+                byte[] loud = louder(pcm, peak);
+                List<byte[]> parts = new ArrayList<>();
+                StringBuilder where = new StringBuilder();
+                for (List<int[]> part : parts(loud)) {
+                    parts.add(padded(cut(loud, part)));
+                    where.append(where.length() == 0 ? "" : ", ").append(part.get(0)[0] * 10 / RATE / 10.0)
+                        .append(" to ").append(part.get(part.size() - 1)[1] * 10 / RATE / 10.0).append(" s");
+                }
+                Results.log(c, "Speech found at: " + (parts.isEmpty() ? "nowhere, so using all of it" : where));
+                if (parts.isEmpty()) parts.add(padded(loud));
+                main.post(() -> each(parts, 0, "", progress, done));
             } catch (IOException | RuntimeException e) {
                 main.post(() -> done.accept("The A17 couldn't read the recording: " + e.getMessage()));
             }
         }).start();
+    }
+
+    /** Recognisers stop at the first pause, so each part between pauses is recognised by itself. */
+    private void each(List<byte[]> parts, int at, String soFar, Consumer<String> progress, Consumer<String> done) {
+        if (at >= parts.size()) {
+            done.accept(soFar.isEmpty() ? "No words were heard" : soFar);
+            return;
+        }
+        next(ways(), 0, parts.get(at), progress, (words, trouble) -> {
+            if (words == null && parts.size() == 1) {
+                done.accept(trouble);
+                return;
+            }
+            String all = words == null ? soFar : (soFar + " " + words).trim();
+            if (!all.isEmpty()) progress.accept(all);
+            main.postDelayed(() -> each(parts, at + 1, all, progress, done), at + 1 < parts.size() ? 300 : 0);
+        });
+    }
+
+    private static final int FRAME = RATE / 50; // 20 ms
+    private static final int LONG_PAUSE = 30;   // frames. Split here
+    private static final int SHORT_PAUSE = 15;  // frames. Longer pauses inside a part are cut to this
+
+    /**
+     * Finds the speech in a recording. Each part is a list of stretches (from, to, in samples) to be
+     * joined: pauses in the middle of a part are shortened so that they don't end the listening.
+     */
+    static List<List<int[]>> parts(byte[] pcm) {
+        int n = pcm.length / 2 / FRAME;
+        List<List<int[]>> parts = new ArrayList<>();
+        if (n == 0) return parts;
+        double[] level = new double[n];
+        for (int f = 0; f < n; f++) {
+            double sum = 0;
+            for (int i = f * FRAME; i < (f + 1) * FRAME; i++) sum += (double) sample(pcm, i) * sample(pcm, i);
+            level[f] = Math.sqrt(sum / FRAME);
+        }
+        double[] sorted = level.clone();
+        java.util.Arrays.sort(sorted);
+        double quiet = sorted[n / 10], loud = sorted[n * 19 / 20];
+        double limit = Math.max(loud * 0.05, Math.min(quiet * 2.5, loud * 0.3));
+        int margin = SHORT_PAUSE / 2;
+        List<int[]> part = null;
+        int lastEnd = 0;
+        for (int f = 0; f < n; ) {
+            if (level[f] <= limit) {
+                f++;
+                continue;
+            }
+            int from = f;
+            while (f < n && level[f] > limit) f++;
+            if (f - from < 3) continue; // a click
+            int[] stretch = {Math.max(0, from - margin) * FRAME, Math.min(n, f + margin) * FRAME};
+            if (part == null || from - lastEnd >= LONG_PAUSE) {
+                part = new ArrayList<>();
+                parts.add(part);
+                part.add(stretch);
+            } else if (from - lastEnd > SHORT_PAUSE) {
+                part.add(stretch);
+            } else {
+                part.get(part.size() - 1)[1] = stretch[1];
+            }
+            lastEnd = f;
+        }
+        return parts;
+    }
+
+    private static byte[] cut(byte[] pcm, List<int[]> stretches) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (int[] s : stretches) out.write(pcm, s[0] * 2, (s[1] - s[0]) * 2);
+        return out.toByteArray();
     }
 
     static int peak(byte[] pcm) {
@@ -224,25 +304,29 @@ final class Speech {
                 }
             }
         }
-        String best = c.getSharedPreferences("speech", 0).getString("best way", "");
+        String best = best();
         for (int i = 0; i < all.size(); i++) {
             if (all.get(i).id().equals(best)) all.add(0, all.remove(i));
         }
         return all;
     }
 
-    private void next(List<Way> ways, int at, byte[] pcm, Consumer<String> progress, Consumer<String> done) {
+    private String best() { return c.getSharedPreferences("speech", 0).getString("best way", ""); }
+
+    private void next(List<Way> ways, int at, byte[] pcm, Consumer<String> progress, BiConsumer<String, String> done) {
         if (at >= ways.size()) {
-            done.accept(at == 0 ? "No speech recognition on this A17" : "None of the A17's recognisers understood it");
+            done.accept(null, at == 0 ? "No speech recognition on this A17" : "None of the A17's recognisers understood it");
             return;
         }
         Way w = ways.get(at);
-        progress.accept("Listening, try " + (at + 1) + " of " + ways.size());
+        if (at > 0) progress.accept("Listening, try " + (at + 1) + " of " + ways.size());
         attempt(w, pcm, (words, trouble) -> {
             Results.log(c, "Recogniser " + w.id() + ": " + (words != null ? "heard \"" + words + "\"" + trouble : trouble));
             if (words != null) {
                 c.getSharedPreferences("speech", 0).edit().putString("best way", w.id()).apply();
-                done.accept(words);
+                done.accept(words, "");
+            } else if (trouble.startsWith("no words") && w.id().equals(best())) {
+                done.accept(null, "No words were heard"); // It has worked before, so believe it.
             } else {
                 // A short rest, because a recogniser that has just been closed refuses the next caller.
                 main.postDelayed(() -> next(ways, at + 1, pcm, progress, done), 700);

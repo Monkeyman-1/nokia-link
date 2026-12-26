@@ -61,6 +61,7 @@ final class Phone implements Runnable, DiscoveryListener {
 
     void start() {
         running = true;
+        save(GOODBYE, "without a goodbye"); // Stays there if the phone just stops the app.
         new Thread(this).start();
         new Thread(new Runnable() {
             public void run() { heartbeat(); }
@@ -92,7 +93,7 @@ final class Phone implements Runnable, DiscoveryListener {
 
     /** Calls the A17 again and again until there is a link. */
     public void run() {
-        address = load();
+        address = load(ADDRESS);
         int fails = 0;
         boolean answering = false;
         boolean secure = true;
@@ -103,6 +104,7 @@ final class Phone implements Runnable, DiscoveryListener {
             }
             try {
                 if (address == null) address = search(fails);
+                if (busy()) continue; // The A17 called while this side was still looking.
                 say("Calling the A17");
                 String url = address + (secure ? ";authenticate=true;encrypt=true;master=false"
                     : ";authenticate=false;encrypt=false;master=false");
@@ -167,7 +169,7 @@ final class Phone implements Runnable, DiscoveryListener {
             Wire first = Wire.read(i);
             linkedAt = System.currentTimeMillis();
             links++;
-            if (address != null) save(address);
+            if (address != null) save(ADDRESS, address);
             say("Linked to the A17");
             handle(first);
             while (running) handle(Wire.read(i));
@@ -513,6 +515,7 @@ final class Phone implements Runnable, DiscoveryListener {
             + "; records " + System.getProperty("audio.encodings")
             + "; memory " + Runtime.getRuntime().totalMemory() / 1024 + " KB"
             + "; version " + app.getAppProperty("MIDlet-Version")
+            + "; last closed " + lastClose
             + "; drops " + drops + "; longest " + longest / 1000 + " s";
     }
 
@@ -531,9 +534,16 @@ final class Phone implements Runnable, DiscoveryListener {
         }
     }
 
-    private static String load() {
+    private static final String ADDRESS = "a17v2", GOODBYE = "bye";
+
+    /** How the app last closed, to be read out by the A17. */
+    private final String lastClose = String.valueOf(load(GOODBYE));
+
+    void closing(String how) { save(GOODBYE, how); }
+
+    private static String load(String name) {
         try {
-            RecordStore store = RecordStore.openRecordStore("a17v2", false);
+            RecordStore store = RecordStore.openRecordStore(name, false);
             try {
                 return new String(store.getRecord(1));
             } finally {
@@ -544,11 +554,11 @@ final class Phone implements Runnable, DiscoveryListener {
         }
     }
 
-    private static void save(String url) {
-        if (url.equals(load())) return;
+    private static void save(String name, String s) {
+        if (s.equals(load(name))) return;
         try {
-            byte[] b = url.getBytes();
-            RecordStore store = RecordStore.openRecordStore("a17v2", true);
+            byte[] b = s.getBytes();
+            RecordStore store = RecordStore.openRecordStore(name, true);
             try {
                 if (store.getNumRecords() == 0) store.addRecord(b, 0, b.length);
                 else store.setRecord(1, b, 0, b.length);

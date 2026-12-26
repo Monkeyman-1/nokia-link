@@ -104,13 +104,13 @@ public class AppTest {
         // The decoder needs a real phone, so start after it.
         java.lang.reflect.Method ways = Speech.class.getDeclaredMethod("ways");
         java.lang.reflect.Method next = Speech.class.getDeclaredMethod("next", java.util.List.class, int.class, byte[].class,
-            java.util.function.Consumer.class, java.util.function.Consumer.class);
+            java.util.function.Consumer.class, java.util.function.BiConsumer.class);
         ways.setAccessible(true);
         next.setAccessible(true);
         Speech s = new Speech(c);
         java.util.List<?> all = (java.util.List<?>) ways.invoke(s);
         assertFalse(all.isEmpty());
-        next.invoke(s, all, 0, wav, (java.util.function.Consumer<String>) x -> { }, (java.util.function.Consumer<String>) x -> said[0] = x);
+        next.invoke(s, all, 0, wav, (java.util.function.Consumer<String>) x -> { }, (java.util.function.BiConsumer<String, String>) (x, y) -> said[0] = x == null ? y : x);
         for (int i = 0; i < all.size() && said[0] == null; i++) {
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             org.robolectric.shadows.ShadowSpeechRecognizer ear =
@@ -191,5 +191,18 @@ public class AppTest {
         new Update.Result().onReceive(c, new Intent(i).putExtra("android.content.pm.extra.STATUS_MESSAGE",
             "INSTALL_FAILED_ABORTED: Self update is blocked by unknown source package"));
         assertTrue(Update.byBrowser(c));
+    }
+    /** Spoken by a computer voice, with telephone sound and a hissing background: "That did not work." (pause) "I am on version three." */
+    @Test public void splitsAtThePause() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Paths.get("src/test/sound");
+        for (String name : new String[] {"clean", "noisy"}) {
+            byte[] pcm = java.nio.file.Files.readAllBytes(dir.resolve(name + ".pcm"));
+            java.util.List<java.util.List<int[]>> parts = Speech.parts(pcm);
+            StringBuilder s = new StringBuilder(name);
+            for (java.util.List<int[]> p : parts) s.append(" ").append(p.get(0)[0] / 16).append("-").append(p.get(p.size() - 1)[1] / 16);
+            System.out.println("PARTS " + s);
+            assertEquals(2, parts.size());
+        }
+        assertEquals(0, Speech.parts(new byte[32000]).size());
     }
 }

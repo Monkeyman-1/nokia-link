@@ -20,10 +20,15 @@ public class LinkTest extends MIDlet {
         if (phone == null) return;
         // The red key closes the app, and nobody pressing it during a call wants the call to go on.
         phone.hangUpNow();
+        phone.closing(quitting ? "with Exit" : (phone.screen.talking() || phone.screen.ringing())
+            ? "by the phone, during a call" : "by the phone");
         phone.stop();
     }
 
+    private boolean quitting;
+
     void quit() {
+        quitting = true;
         destroyApp(true);
         notifyDestroyed();
     }

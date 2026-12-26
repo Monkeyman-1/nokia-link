@@ -39,10 +39,13 @@ final class Screen extends Canvas {
     void call(String who) { show(CALL, who, ""); }
 
     void callEnded() {
-        if (view == CALL || view == TALK) show(HOME, "", "");
+        // Not straight back to the start, where the same key means Exit.
+        if (view == CALL || view == TALK) show(NOTE, "WhatsApp call", "The call has ended");
     }
 
-    void inCall(String who) { show(TALK, who, "Talk on the A17"); }
+    void inCall(String who) { show(TALK, who, TALK_HELP); }
+
+    private static final String TALK_HELP = "Talk on the A17. To hang up, press the big middle button, not the red key.";
 
     boolean talking() { return view == TALK; }
 
@@ -75,6 +78,7 @@ final class Screen extends Canvas {
             case CALL:
                 if (key == LEFT || key == GREEN || key == KEY_NUM1) {
                     phone.sendLater(Wire.ANSWER);
+                    answeredAt = System.currentTimeMillis();
                     show(TALK, title, "Answering on the A17");
                     phone.silence();
                 } else if (key == RIGHT || key == RED || key == KEY_NUM3) {
@@ -84,7 +88,8 @@ final class Screen extends Canvas {
                 }
                 break;
             case TALK:
-                if (key == RIGHT || key == RED || key == KEY_NUM3) {
+                if (middle && System.currentTimeMillis() - answeredAt < 1500) break; // pressed twice
+                if (middle || key == RIGHT || key == RED || key == KEY_NUM3) {
                     phone.sendLater(Wire.HANG_UP);
                     show(TALK, title, "Hanging up");
                 } else if (key == LEFT) {
@@ -105,7 +110,13 @@ final class Screen extends Canvas {
                 else show(HOME, "", "");
                 break;
             default:
-                if (key == RIGHT) phone.app.quit();
+                if (key == RIGHT) {
+                    // A key pressed once too often must not close the app.
+                    long now = System.currentTimeMillis();
+                    if (now - exitAsked < 5000 && now - exitAsked > 400) phone.app.quit();
+                    else if (now - exitAsked >= 5000) exitAsked = now;
+                    repaint();
+                }
                 else if (key == KEY_NUM1 || middle) startRecording();
                 else if (key == KEY_NUM0) {
                     if (!phone.linked()) break;
@@ -123,6 +134,11 @@ final class Screen extends Canvas {
         phone.record();
     }
 
+    private volatile long exitAsked;
+    private volatile long answeredAt;
+
+    private String exit() { return System.currentTimeMillis() - exitAsked < 5000 ? "Exit?" : "Exit"; }
+
     // ---- Drawing ----
 
     protected void paint(Graphics g) {
@@ -139,7 +155,10 @@ final class Screen extends Canvas {
                 g.setFont(plain);
                 y = center(g, "WhatsApp call", y + h / 8, w);
                 g.setFont(big);
-                center(g, title, y + 8, w);
+                y = center(g, title, y + 8, w);
+                g.setFont(plain);
+                wrap(g, "Use the two keys right under the screen, not the green and red ones.", 10, y + 16, w - 20,
+                    h - bold.getHeight() - 14);
                 keys(g, "Answer", "", "Decline", w, h);
                 break;
             case TALK:
@@ -149,7 +168,7 @@ final class Screen extends Canvas {
                 y = center(g, title, y + 8, w);
                 g.setFont(plain);
                 wrap(g, text, 10, y + 16, w - 20, h - bold.getHeight() - 14);
-                keys(g, "Back", "", "Hang up", w, h);
+                keys(g, "Back", "Hang up", "", w, h);
                 break;
             case RECORD:
                 g.setFont(big);
@@ -189,7 +208,7 @@ final class Screen extends Canvas {
         if (at == 0 && phone.links == 0) {
             // Not linked yet, so show what was tried. This is what to read out when asking for help.
             wrap(g, phone.detail, 10, y, w - 20, h - bold.getHeight() - 14);
-            keys(g, "", "", "Exit", w, h);
+            keys(g, "", "", exit(), w, h);
             return;
         }
         g.drawString("Longest: " + time(Math.max(phone.longest, at == 0 ? 0 : now - at)), 10, y, 20);
@@ -200,7 +219,7 @@ final class Screen extends Canvas {
         g.setColor(INK);
         g.drawString("1  Speech test", 10, y + 8, 20);
         g.drawString("0  Find my A17", 10, y + 8 + step, 20);
-        keys(g, "", at == 0 ? "" : "Speak", "Exit", w, h);
+        keys(g, "", at == 0 ? "" : "Speak", exit(), w, h);
     }
 
     private void background(Graphics g, int w, int h) {
