@@ -19,6 +19,8 @@ public class NokiaFile extends ContentProvider {
     static final String NAME = "A17LinkTest.jar";
     static final String TYPE = "application/java-archive";
     static final Uri URI = Uri.parse("content://uk.a17link.test.file/" + NAME);
+    /** The last recording from the Nokia, for sharing. */
+    static final Uri RECORDING = Uri.parse("content://uk.a17link.test.file/nokia-recording.amr");
 
     @Override public boolean onCreate() { return true; }
 
@@ -32,30 +34,28 @@ public class NokiaFile extends ContentProvider {
         return f;
     }
 
-    private File file() throws FileNotFoundException {
-        File f = new File(getContext().getCacheDir(), NAME);
-        if (!f.exists()) throw new FileNotFoundException(NAME);
-        return f;
+    private File file(Uri u) {
+        return RECORDING.equals(u) ? Speech.file(getContext()) : new File(getContext().getCacheDir(), NAME);
     }
 
     @Override public ParcelFileDescriptor openFile(Uri u, String mode) throws FileNotFoundException {
-        if (!URI.equals(u) || !"r".equals(mode)) throw new FileNotFoundException();
-        return ParcelFileDescriptor.open(file(), ParcelFileDescriptor.MODE_READ_ONLY);
+        if (!"r".equals(mode) || !(URI.equals(u) || RECORDING.equals(u))) throw new FileNotFoundException();
+        return ParcelFileDescriptor.open(file(u), ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override public Cursor query(Uri u, String[] want, String where, String[] args, String order) {
         String[] cols = want != null ? want : new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
         Object[] row = new Object[cols.length];
         for (int i = 0; i < cols.length; i++) {
-            if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) row[i] = NAME;
-            if (OpenableColumns.SIZE.equals(cols[i])) row[i] = new File(getContext().getCacheDir(), NAME).length();
+            if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) row[i] = u.getLastPathSegment();
+            if (OpenableColumns.SIZE.equals(cols[i])) row[i] = file(u).length();
         }
         MatrixCursor m = new MatrixCursor(cols, 1);
         m.addRow(row);
         return m;
     }
 
-    @Override public String getType(Uri u) { return TYPE; }
+    @Override public String getType(Uri u) { return RECORDING.equals(u) ? "audio/amr" : TYPE; }
     @Override public Uri insert(Uri u, ContentValues v) { return null; }
     @Override public int delete(Uri u, String w, String[] a) { return 0; }
     @Override public int update(Uri u, ContentValues v, String w, String[] a) { return 0; }

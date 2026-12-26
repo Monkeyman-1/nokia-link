@@ -38,7 +38,7 @@ final class Update {
         this.sha256 = sha256;
     }
 
-    /** Line 0 is this version, line 1 is the folder on the internet that holds updates (may be empty). */
+    /** Lines: this version, the internet folder that holds updates (may be empty), the Nokia app's version. */
     private static String build(Context c, int line) {
         try (InputStream in = c.getAssets().open("build.txt")) {
             String[] all = new String(read(in, 10000), "UTF-8").split("\n", -1);
@@ -49,6 +49,8 @@ final class Update {
     }
 
     static String version(Context c) { return build(c, 0); }
+
+    static String nokiaVersion(Context c) { return build(c, 2); }
 
     static boolean possible(Context c) { return build(c, 1).startsWith("https://"); }
 

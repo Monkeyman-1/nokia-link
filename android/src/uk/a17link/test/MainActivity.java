@@ -79,9 +79,11 @@ public class MainActivity extends Activity {
 
         heading("Tests");
         button("Send a message to the Nokia", v -> with(s -> s.message("Test message", "Hello from the A17")));
-        button("Pretend someone is calling", v -> with(s -> s.call("Test caller")));
+        button("Pretend someone is calling", v -> with(LinkService::pretendCall));
         button("End the pretend call", v -> with(LinkService::callEnded));
         button("Play the last Nokia recording", v -> play());
+        button("Turn the last recording into words", v -> hearAgain());
+        button("Share the last recording", v -> shareRecording());
 
         heading("Results");
         button("Share the results", v -> share());
@@ -130,9 +132,9 @@ public class MainActivity extends Activity {
             .isNotificationListenerAccessGranted(new ComponentName(this, Calls.class)));
         done(battery, getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
         String nokia = Results.nokiaVersion(this);
-        done(sendApp, nokia.equals(Update.version(this)));
-        if (!nokia.isEmpty() && !nokia.equals(Update.version(this))) {
-            sendApp.setText("5. The Nokia has version " + nokia + ". Send it " + Update.version(this));
+        done(sendApp, nokia.equals(Update.nokiaVersion(this)));
+        if (!nokia.isEmpty() && !nokia.equals(Update.nokiaVersion(this))) {
+            sendApp.setText("5. The Nokia has version " + nokia + ". Send it " + Update.nokiaVersion(this));
         }
         String report = Results.report(this, now);
         if (!report.contentEquals(log.getText()) && !log.hasSelection()) log.setText(report);
@@ -256,11 +258,31 @@ public class MainActivity extends Activity {
         else what.accept(s);
     }
 
-    private void play() {
-        if (!Speech.file(this).exists()) {
-            toast("No recording yet. Press 1 on the Nokia");
-            return;
+    private boolean recorded() {
+        if (Speech.file(this).exists()) return true;
+        toast("No recording yet. Press 1 on the Nokia");
+        return false;
+    }
+
+    private void hearAgain() {
+        LinkService s = LinkService.live;
+        if (s == null) toast("Press button 1 first");
+        else if (recorded()) {
+            toast("Working on it. The answer appears under Results");
+            s.hear(null, android.os.SystemClock.elapsedRealtime());
         }
+    }
+
+    private void shareRecording() {
+        if (!recorded()) return;
+        Intent send = new Intent(Intent.ACTION_SEND).setType("audio/amr")
+            .putExtra(Intent.EXTRA_STREAM, NokiaFile.RECORDING).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(android.content.ClipData.newRawUri("recording", NokiaFile.RECORDING));
+        open(Intent.createChooser(send, "Share the recording"));
+    }
+
+    private void play() {
+        if (!recorded()) return;
         if (player != null) player.release();
         player = new MediaPlayer();
         try {

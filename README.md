@@ -14,7 +14,7 @@ connection test: messages, a pretend call, WhatsApp call keys, speech to text an
 `KEYS` is a folder with `key.jks` and `password.txt`. It is kept outside this repository and must never be
 added to it. The A17 only accepts updates signed with the same key.
 
-To release, raise `V` and `CODE` in `build.sh`, build, run the tests, then copy `A17LinkTest.apk`,
+To release, raise `V` and `CODE` in `build.sh` (and `NOKIA` if the Nokia app changed), build, run the tests, then copy `A17LinkTest.apk`,
 `A17LinkTest.jar` and `update.json` from `out/` to `download/`.
 
 ## Tests

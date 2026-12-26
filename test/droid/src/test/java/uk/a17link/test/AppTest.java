@@ -81,4 +81,69 @@ public class AppTest {
     @Test public void checksum() {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Update.sum("abc".getBytes()));
     }
+    @Test public void makesQuietSoundLouder() {
+        byte[] quiet = {100, 0, -100, -1};
+        assertEquals(100, Speech.peak(quiet));
+        assertEquals(1200, Speech.peak(Speech.louder(quiet, 100)));
+        byte[] loud = {0, 100, 0, -100};
+        assertArrayEquals(loud, Speech.louder(loud, Speech.peak(loud)));
+    }
+
+    /** Recognisers in this test read the recording and report words, after the given number of them failed with error 11. */
+    private String hear(int failures) throws Exception {
+        android.app.Application c = RuntimeEnvironment.getApplication();
+        ComponentName n = new ComponentName("some.recogniser", "some.recogniser.Service");
+        android.content.pm.ResolveInfo r = new android.content.pm.ResolveInfo();
+        r.serviceInfo = new android.content.pm.ServiceInfo();
+        r.serviceInfo.packageName = n.getPackageName();
+        r.serviceInfo.name = n.getClassName();
+        Shadows.shadowOf(c.getPackageManager()).addResolveInfoForIntent(
+            new Intent(android.speech.RecognitionService.SERVICE_INTERFACE), r);
+        String[] said = {null};
+        byte[] wav = tone();
+        // The decoder needs a real phone, so start after it.
+        java.lang.reflect.Method ways = Speech.class.getDeclaredMethod("ways");
+        java.lang.reflect.Method next = Speech.class.getDeclaredMethod("next", java.util.List.class, int.class, byte[].class,
+            java.util.function.Consumer.class, java.util.function.Consumer.class);
+        ways.setAccessible(true);
+        next.setAccessible(true);
+        Speech s = new Speech(c);
+        java.util.List<?> all = (java.util.List<?>) ways.invoke(s);
+        assertFalse(all.isEmpty());
+        next.invoke(s, all, 0, wav, (java.util.function.Consumer<String>) x -> { }, (java.util.function.Consumer<String>) x -> said[0] = x);
+        for (int i = 0; i < all.size() && said[0] == null; i++) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            org.robolectric.shadows.ShadowSpeechRecognizer ear =
+                Shadows.shadowOf(org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+            android.os.ParcelFileDescriptor p = ear.getLastRecognizerIntent().getParcelableExtra("android.speech.extra.AUDIO_SOURCE");
+            if (i < failures) {
+                ear.triggerOnError(11);
+            } else {
+                java.io.InputStream in = new java.io.FileInputStream(p.getFileDescriptor());
+                assertArrayEquals(wav, in.readAllBytes());
+                android.os.Bundle b = new android.os.Bundle();
+                b.putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, new java.util.ArrayList<>(java.util.List.of("hello")));
+                ear.triggerOnResults(b);
+            }
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        }
+        System.out.println(Results.report(c, 0));
+        return said[0];
+    }
+    private static byte[] tone() {
+        byte[] b = new byte[200000];
+        for (int i = 0; i < b.length; i++) b[i] = (byte) (i * 3);
+        return b;
+    }
+    @Test public void hearsTheRecording() throws Exception { assertEquals("hello", hear(0)); }
+    @Test public void triesTheNextRecogniser() throws Exception { assertEquals("hello", hear(1)); }
+    @Test public void saysSoWhenNoneWork() throws Exception {
+        assertEquals("None of the A17's recognisers understood it", hear(99));
+    }
+    /** The pipe in this simulator never fills up, so only the rule itself is checked here. */
+    @Test public void noticesAnUnreadRecording() {
+        assertFalse(Speech.wasRead(65536, 65536));
+        assertFalse(Speech.wasRead(4096, 4096));
+        assertTrue(Speech.wasRead(60000, 4096));
+    }
 }

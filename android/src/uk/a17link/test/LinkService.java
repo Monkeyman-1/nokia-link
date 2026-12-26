@@ -194,7 +194,16 @@ public class LinkService extends Service implements Session.Host {
 
     void call(String who) { send(s -> s.send(Wire.CALL, who), "Call shown on the Nokia"); }
 
-    void callEnded() { send(s -> s.send(Wire.CALL_END, ""), "Call ended"); }
+    private volatile boolean pretending;
+
+    void pretendCall() {
+        pretending = true;
+        call("Test caller");
+    }
+
+    void callEnded() {
+        pretending = false;
+        send(s -> s.send(Wire.CALL_END, ""), "Call ended"); }
 
     void reply(String text) { send(s -> s.send(Wire.REPLY, text), "Told the Nokia: " + text); }
 
@@ -231,7 +240,9 @@ public class LinkService extends Service implements Session.Host {
 
     private void press(boolean answer) {
         boolean locked = getSystemService(android.app.KeyguardManager.class).isKeyguardLocked();
-        String how = Calls.press(this, answer);
+        String how = pretending ? "The pretend call was " + (answer ? "answered" : "declined")
+            : Calls.press(this, answer);
+        pretending = false;
         Results.log(this, (answer ? "Answer" : "Decline") + " pressed, A17 "
             + (locked ? "locked" : "unlocked") + ": " + how);
         reply(how);
@@ -275,11 +286,23 @@ public class LinkService extends Service implements Session.Host {
     @Override public void voice(String kind, byte[] sound) {
         long arrived = SystemClock.elapsedRealtime();
         Results.log(this, "Recording arrived: " + sound.length / 1024 + " KB, " + kind);
-        main.post(() -> speech.listen(sound, heard -> {
-            String s = "Heard after " + (SystemClock.elapsedRealtime() - arrived) / 100 / 10.0 + " s: " + heard;
-            Results.log(this, s);
+        hear(sound, arrived);
+    }
+
+    /** Turns a recording into words. Null means the last one again. */
+    void hear(byte[] sound, long since) {
+        main.post(() -> speech.listen(sound, this::tell, heard -> {
+            Results.log(this, "Answer after " + (SystemClock.elapsedRealtime() - since) / 100 / 10.0 + " s");
             reply(heard);
         }));
+    }
+
+    /** Like reply, but not worth a line in the results. */
+    private void tell(String text) {
+        new Thread(() -> {
+            Session s = session;
+            if (s != null) s.send(Wire.REPLY, text);
+        }).start();
     }
 
     // ---- The notification that keeps the link alive ----

@@ -1,7 +1,9 @@
 package uk.a17link.test;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ResolveInfo;
 import android.media.AudioFormat;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
@@ -12,15 +14,21 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.speech.RecognitionListener;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.speech.RecognitionService;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** Turns a recording from the Nokia into text with the A17's own speech recognition. */
@@ -29,29 +37,64 @@ final class Speech {
 
     private final Context c;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private SpeechRecognizer ear;
 
     Speech(Context c) { this.c = c; }
 
     static File file(Context c) { return new File(c.getCacheDir(), "nokia-recording"); }
 
-    /** Call on the main thread. The answer comes back on the main thread, exactly once. */
-    void listen(byte[] sound, Consumer<String> done) {
+    /**
+     * Call on the main thread. Says how it is going, and in the end what was heard, on the main thread.
+     * Recognisers differ in whether they accept a recording at all, so it goes through all of them
+     * until one works, and starts with that one next time.
+     */
+    void listen(byte[] sound, Consumer<String> progress, Consumer<String> done) {
         new Thread(() -> {
             try {
-                byte[] whole = withHeader(sound);
-                try (FileOutputStream f = new FileOutputStream(file(c))) { f.write(whole); }
-                byte[] pcm = decode(file(c).getPath());
-                File raw = new File(c.getCacheDir(), "speech.pcm");
-                try (FileOutputStream f = new FileOutputStream(raw)) {
-                    f.write(pcm);
-                    f.write(new byte[RATE * 2]); // a second of quiet tells it the sentence is over
+                if (sound != null) {
+                    try (FileOutputStream f = new FileOutputStream(file(c))) { f.write(withHeader(sound)); }
                 }
-                main.post(() -> recognise(raw, done));
+                byte[] pcm = decode(file(c).getPath());
+                int peak = peak(pcm);
+                Results.log(c, "Recording: " + pcm.length / (RATE / 5) / 10.0 + " s long, loudest point "
+                    + peak * 100 / 32768 + "%");
+                if (peak < 200) {
+                    main.post(() -> done.accept("The recording is silent"));
+                    return;
+                }
+                byte[] ready = padded(louder(pcm, peak));
+                main.post(() -> next(ways(), 0, ready, progress, done));
             } catch (IOException | RuntimeException e) {
                 main.post(() -> done.accept("The A17 couldn't read the recording: " + e.getMessage()));
             }
         }).start();
+    }
+
+    static int peak(byte[] pcm) {
+        int most = 0;
+        for (int i = 0; i < pcm.length / 2; i++) most = Math.max(most, Math.abs(sample(pcm, i)));
+        return most;
+    }
+
+    /** Quiet recordings are brought up to a normal level, but never more than 12 times. */
+    static byte[] louder(byte[] pcm, int peak) {
+        double by = Math.max(1, Math.min(12, 23000.0 / Math.max(peak, 1)));
+        byte[] out = new byte[pcm.length];
+        for (int i = 0; i < pcm.length / 2; i++) {
+            int v = (int) Math.round(sample(pcm, i) * by);
+            out[2 * i] = (byte) v;
+            out[2 * i + 1] = (byte) (v >> 8);
+        }
+        return out;
+    }
+
+    /** Quiet before and after, so that the first and last words are not cut off. */
+    private static final int BEFORE = RATE * 4 / 5; // 0.4 seconds
+
+    private static byte[] padded(byte[] pcm) {
+        int before = BEFORE, after = RATE * 2 * 5 / 2;
+        byte[] out = new byte[before + pcm.length + after];
+        System.arraycopy(pcm, 0, out, before, pcm.length);
+        return out;
     }
 
     /** Some phones leave out the first line of an AMR file. */
@@ -131,55 +174,178 @@ final class Speech {
 
     private static int sample(byte[] b, int i) { return (b[2 * i] & 255) | b[2 * i + 1] << 8; }
 
-    private void recognise(File raw, Consumer<String> done) {
-        if (Build.VERSION.SDK_INT < 33) {
-            done.accept("This Android is too old to read a recording");
+    // ---- Recognisers ----
+
+    /** One recogniser to try, and whether to feed it no faster than speech. */
+    private static final class Way {
+        final String name;
+        final ComponentName service; // null for the two that Android picks
+        final boolean onDevice;
+        final boolean slow;
+
+        Way(String name, ComponentName service, boolean onDevice, boolean slow) {
+            this.name = name;
+            this.service = service;
+            this.onDevice = onDevice;
+            this.slow = slow;
+        }
+
+        String id() { return name + (slow ? ", at talking speed" : ""); }
+    }
+
+    private List<Way> ways() {
+        List<Way> all = new ArrayList<>();
+        if (Build.VERSION.SDK_INT < 33) return all;
+        for (int slow = 0; slow < 2; slow++) {
+            if (SpeechRecognizer.isOnDeviceRecognitionAvailable(c)) all.add(new Way("on this phone", null, true, slow == 1));
+            for (ResolveInfo r : c.getPackageManager().queryIntentServices(new Intent(RecognitionService.SERVICE_INTERFACE), 0)) {
+                ComponentName n = new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name);
+                all.add(new Way(r.serviceInfo.packageName, n, false, slow == 1));
+            }
+        }
+        String best = c.getSharedPreferences("speech", 0).getString("best", "");
+        for (int i = 0; i < all.size(); i++) {
+            if (all.get(i).id().equals(best)) all.add(0, all.remove(i));
+        }
+        return all;
+    }
+
+    private void next(List<Way> ways, int at, byte[] pcm, Consumer<String> progress, Consumer<String> done) {
+        if (at >= ways.size()) {
+            done.accept(at == 0 ? "No speech recognition on this A17" : "None of the A17's recognisers understood it");
             return;
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(c)) {
-            done.accept("No speech recognition on this A17");
-            return;
-        }
-        if (ear != null) ear.destroy();
-        ParcelFileDescriptor sound;
+        Way w = ways.get(at);
+        progress.accept("Listening, try " + (at + 1) + " of " + ways.size());
+        attempt(w, pcm, (words, trouble) -> {
+            Results.log(c, "Recogniser " + w.id() + ": " + (words != null ? "heard \"" + words + "\"" : trouble));
+            if (words != null) {
+                c.getSharedPreferences("speech", 0).edit().putString("best", w.id()).apply();
+                done.accept(words);
+            } else {
+                // A short rest, because a recogniser that has just been closed refuses the next caller.
+                main.postDelayed(() -> next(ways, at + 1, pcm, progress, done), 700);
+            }
+        });
+    }
+
+    private void attempt(Way w, byte[] pcm, BiConsumer<String, String> end) {
+        SpeechRecognizer ear;
+        ParcelFileDescriptor[] pipe;
         try {
-            sound = ParcelFileDescriptor.open(raw, ParcelFileDescriptor.MODE_READ_ONLY);
-        } catch (IOException e) {
-            done.accept("The recording went missing");
+            pipe = ParcelFileDescriptor.createPipe();
+            ear = w.onDevice ? SpeechRecognizer.createOnDeviceSpeechRecognizer(c)
+                : SpeechRecognizer.createSpeechRecognizer(c, w.service);
+        } catch (IOException | RuntimeException e) {
+            end.accept(null, "could not start: " + e.getMessage());
             return;
         }
-        ear = SpeechRecognizer.createSpeechRecognizer(c);
-        boolean[] finished = {false};
-        Consumer<String> once = s -> {
-            if (finished[0]) return;
-            finished[0] = true;
-            try { sound.close(); } catch (IOException e) { /* Nothing to do. */ }
-            done.accept(s);
+        int held = shrink(pipe[1]);
+        int[] sent = {0};
+        boolean[] over = {false};
+        String[] partial = {""};
+        BiConsumer<String, String> once = (words, trouble) -> {
+            if (over[0]) return;
+            over[0] = true;
+            closeQuietly(pipe[0]);
+            closeQuietly(pipe[1]);
+            ear.destroy();
+            boolean read = wasRead(sent[0], held);
+            String took = ", after taking " + (int) (100L * sent[0] / pcm.length) + "% of the recording";
+            // One that doesn't read the recording listens to this phone's own microphone instead.
+            if (words != null && !read) end.accept(null, "ignored the recording" + took);
+            else end.accept(words, trouble + took);
         };
-        main.postDelayed(() -> once.accept("Speech recognition gave no answer in 30 seconds"), 30000);
         ear.setRecognitionListener(new RecognitionListener() {
+            private String best(Bundle b) {
+                ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                return r == null || r.isEmpty() || r.get(0) == null ? "" : r.get(0).trim();
+            }
             @Override public void onResults(Bundle b) {
-                ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                once.accept(r == null || r.isEmpty() || r.get(0).isEmpty() ? "No words were heard" : r.get(0));
+                String s = best(b).isEmpty() ? partial[0] : best(b);
+                once.accept(s.isEmpty() ? null : s, "no words");
+            }
+            @Override public void onPartialResults(Bundle b) {
+                if (!best(b).isEmpty()) partial[0] = best(b);
             }
             @Override public void onError(int code) {
-                once.accept(code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                    ? "No words were heard" : "Speech recognition failed, code " + code);
+                if (!partial[0].isEmpty()) {
+                    once.accept(partial[0], "");
+                    return;
+                }
+                if (w.onDevice && code == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+                    try {
+                        ear.triggerModelDownload(ask(null));
+                    } catch (RuntimeException e) {
+                        // The next recogniser gets its turn.
+                    }
+                    main.postDelayed(() -> once.accept(null, "is fetching its language, try again in a few minutes"), 1500);
+                    return;
+                }
+                once.accept(null, code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    ? "no words" : "error " + code);
             }
             @Override public void onReadyForSpeech(Bundle b) { }
             @Override public void onBeginningOfSpeech() { }
             @Override public void onRmsChanged(float f) { }
             @Override public void onBufferReceived(byte[] b) { }
             @Override public void onEndOfSpeech() { }
-            @Override public void onPartialResults(Bundle b) { }
             @Override public void onEvent(int t, Bundle b) { }
         });
-        ear.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        try {
+            ear.startListening(ask(pipe[0]));
+        } catch (RuntimeException e) {
+            once.accept(null, "refused: " + e);
+            return;
+        }
+        long length = pcm.length * 1000L / (RATE * 2);
+        main.postDelayed(() -> once.accept(partial[0].isEmpty() ? null : partial[0], "no answer"),
+            8000 + (w.slow ? length : 0));
+        new Thread(() -> {
+            try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
+                int step = RATE / 5; // a tenth of a second
+                for (int at = 0; at < pcm.length && !over[0]; at += step) {
+                    int n = Math.min(step, pcm.length - at);
+                    out.write(pcm, at, n);
+                    sent[0] = at + n;
+                    if (w.slow) Thread.sleep(100);
+                }
+            } catch (IOException | InterruptedException e) {
+                // The recogniser stopped reading. "sent" says how far it got.
+            }
+        }, "speech").start();
+    }
+
+    private Intent ask(ParcelFileDescriptor sound) {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, sound)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, c.getPackageName());
+        if (sound == null) return i;
+        return i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, sound)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE));
+            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE);
+    }
+
+    /** What has been sent but still fits in the pipe may never have been read. */
+    static boolean wasRead(int sent, int held) { return sent > BEFORE + held; }
+
+    /** Makes the pipe hold as little as it can. Returns how many bytes it holds. */
+    private static int shrink(ParcelFileDescriptor p) {
+        try {
+            return Os.fcntlInt(p.getFileDescriptor(), 1031 /* F_SETPIPE_SZ */, 4096);
+        } catch (ErrnoException | RuntimeException | LinkageError e) {
+            return 65536; // what Android normally gives
+        }
+    }
+
+    private static void closeQuietly(ParcelFileDescriptor p) {
+        try {
+            p.close();
+        } catch (IOException e) {
+            // Already closed.
+        }
     }
 }
