@@ -494,4 +494,110 @@ public class AppTest {
         assertFalse(Speech.enough("this is", five));
         assertFalse(Speech.enough("No words were heard", five));
     }
+
+    // ---- Weather and calendar ----
+
+    private static org.json.JSONObject forecast(int code, String wetHours) throws Exception {
+        StringBuilder t = new StringBuilder(), r = new StringBuilder();
+        for (int h = 0; h < 24; h++) {
+            t.append(h == 0 ? "" : ",").append(String.format("\"2026-12-26T%02d:00\"", h));
+            r.append(h == 0 ? "" : ",").append((" " + wetHours + " ").contains(" " + h + " ") ? "0.6" : "0.0");
+        }
+        return new org.json.JSONObject("{\"current\":{\"time\":\"2026-12-26T10:30\",\"temperature_2m\":-0.4,\"weather_code\":" + code + ",\"is_day\":1},"
+            + "\"hourly\":{\"time\":[" + t + "],\"precipitation\":[" + r + "]},\"daily\":{\"time\":[\"2026-12-26\",\"2026-12-27\"],\"weather_code\":[61,73],"
+            + "\"temperature_2m_max\":[8.4,2.5],\"temperature_2m_min\":[1.2,-3.6],\"precipitation_probability_max\":[80,null]}}");
+    }
+    private static String words(int code, String wet) throws Exception {
+        return link.Wire.split(Weather.read(forecast(code, wet), "York", new java.util.Date()), 6)[5];
+    }
+    @Test public void readsTheForecast() throws Exception {
+        String[] f = link.Wire.split(Weather.read(forecast(3, ""), "York", new java.util.Date()), 6);
+        assertEquals("York", f[0]);
+        assertEquals("0", f[3]);
+        assertEquals("3", f[4]);
+        assertArrayEquals(new String[] {"20261226", "Sat 26 Dec", "5", "8", "1", "80", "20261227", "Sun 27 Dec", "6", "3", "-4", ""},
+            java.util.Arrays.copyOfRange(f, 6, f.length));
+        assertEquals("Cloudy", words(3, ""));
+        assertEquals("Cloudy, rain from 14:00", words(3, "15 16"));
+        assertEquals("Rain until 12:00", words(61, "10 11 12"));
+        assertEquals("Drizzle", words(51, "11 12 13 14 15 16 17 18 19 20 21 22 23"));
+        assertEquals("Snow until 13:00", words(73, "11 12 13"));
+    }
+    @Test public void fetchesTheWeatherOnce() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        assertTrue(Weather.forNokia(c).contains("Choose your town"));
+        int[] calls = {0};
+        com.sun.net.httpserver.HttpServer s = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        s.createContext("/", x -> {
+            calls[0]++;
+            String a;
+            try {
+                a = x.getRequestURI().getPath().equals("/towns") ? "{\"results\":[{\"name\":\"York\",\"latitude\":53.9,\"longitude\":-1.08,\"country\":\"United Kingdom\",\"admin1\":\"England\"}]}"
+                    : forecast(3, "").toString();
+            } catch (Exception e) { throw new java.io.IOException(e); }
+            byte[] b = a.getBytes("UTF-8");
+            x.sendResponseHeaders(200, b.length);
+            x.getResponseBody().write(b);
+            x.close();
+        });
+        s.start();
+        String at = "http://127.0.0.1:" + s.getAddress().getPort();
+        Weather.towns = at + "/towns";
+        Weather.forecast = at + "/forecast";
+        try {
+            Weather.Town t = Weather.search("york").get(0);
+            assertEquals("England, United Kingdom", t.where);
+            Weather.town(c, t);
+            String one = Weather.forNokia(c);
+            assertTrue(one, one.startsWith("York"));
+            assertEquals(one, Weather.forNokia(c));
+            assertEquals(2, calls[0]);
+        } finally { s.stop(0); }
+        c.getSharedPreferences("weather", 0).edit().putLong("at", 0).apply();
+        assertTrue(Weather.forNokia(c).startsWith("York")); // Offline, the last one is better than nothing.
+    }
+
+    /** Stands in for the A17's calendar. Hands out these rows whatever is asked. */
+    public static class Events extends ContentProvider {
+        static Object[][] rows = {};
+        @Override public boolean onCreate() { return true; }
+        @Override public android.database.Cursor query(android.net.Uri u, String[] want, String where, String[] args, String order) {
+            android.database.MatrixCursor m = new android.database.MatrixCursor(want);
+            for (Object[] r : rows) m.addRow(r);
+            return m;
+        }
+        @Override public String getType(android.net.Uri u) { return null; }
+        @Override public android.net.Uri insert(android.net.Uri u, ContentValues v) { return null; }
+        @Override public int delete(android.net.Uri u, String w, String[] a) { return 0; }
+        @Override public int update(android.net.Uri u, ContentValues v, String w, String[] a) { return 0; }
+    }
+    @Test public void readsTheCalendar() throws Exception {
+        Application c = RuntimeEnvironment.getApplication();
+        assertTrue(Agenda.forNokia(c).contains("Allow the calendar"));
+        Shadows.shadowOf(c).grantPermissions(android.Manifest.permission.READ_CALENDAR);
+        Robolectric.setupContentProvider(Events.class, "com.android.calendar");
+        java.time.ZoneId z = java.time.ZoneId.systemDefault();
+        java.time.LocalDate today = java.time.LocalDate.now();
+        long hour = 3600000, now = System.currentTimeMillis();
+        long midnight = today.atStartOfDay(z).toInstant().toEpochMilli(), utc = today.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
+        long next = today.plusDays(2).atTime(9, 5).atZone(z).toInstant().toEpochMilli();
+        Events.rows = new Object[][] {
+            {utc - 24 * hour, utc, 1, "Yesterday", null, 0},
+            {utc, utc + 24 * hour, 1, "Mum's birthday \ud83c\udf82", null, 0},
+            {midnight - 5 * hour, midnight - hour, 0, "Over", null, 0},
+            {midnight - 5 * hour, now + hour, 0, "Night shift", null, 0},
+            {next, next + hour, 0, "Declined", null, 2},
+            {next, next + hour, 0, "Dentist", "High Street 4\nYork", 1}};
+        String[] f = link.Wire.split(Agenda.forNokia(c), 3);
+        assertEquals("1", f[0]);
+        assertEquals(3 + 3 * 7, f.length);
+        assertEquals("All day Mum's birthday", f[5] + " " + f[6]);
+        assertEquals(f[1] + "0000 " + f[1] + "2359", f[8] + " " + f[9]);
+        assertTrue(f[12].startsWith("Until"));
+        assertEquals(f[1], f[10]); // Something that began yesterday counts as today, but keeps its real start.
+        assertEquals(today.minusDays(1).toString().replace("-", "") + "1900", f[15]);
+        assertEquals("09:05 Dentist High Street 4 York", f[19] + " " + f[20] + " " + f[21]);
+        String day = today.plusDays(2).toString().replace("-", "");
+        assertEquals(day + " " + day + "0905 " + day + "1005", f[17] + " " + f[22] + " " + f[23]);
+    }
 }

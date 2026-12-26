@@ -20,6 +20,18 @@ public class A17Side {
                     String[] r = {"OK", "Yes", "No", "On my way", "Call you later", "Can't talk now"}; System.arraycopy(r, 0, x, 18, 6);
                     s.send(Wire.CONFIG, Wire.fields(x)); s.send(Wire.STATUS, "82"); }
                 if (l.startsWith("note ")) { String[] x = l.substring(5).split("\\|"); s.send(Wire.NOTE, Wire.fields(x)); }
+                if (l.equals("news")) {
+                    java.text.SimpleDateFormat d = new java.text.SimpleDateFormat("yyyyMMdd"), nm = new java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.UK);
+                    java.util.List<String> w = new java.util.ArrayList<>(), c = new java.util.ArrayList<>(); long day = 24 * 3600000L, now = System.currentTimeMillis();
+                    String t = d.format(new java.util.Date(now));
+                    w.addAll(java.util.Arrays.asList("York", t, "10:35", "-8", "2", "Some cloud, rain from 14:00"));
+                    int[] k = {5, 3, 0, 6, 7, 4};
+                    for (int i = 0; i < 6; i++) { java.util.Date x = new java.util.Date(now + i * day); w.addAll(java.util.Arrays.asList(d.format(x), nm.format(x), "" + k[i], "" + (9 - i), "" + (1 - i), "" + i * 15)); }
+                    c.addAll(java.util.Arrays.asList("1", t, "10:35"));
+                    String[][] e = {{"0", "12:30", "Dentist", "High Street 4"}, {"0", "18:00", "Gym", ""}, {"1", "All day", "Mum's birthday", ""}, {"4", "09:00", "Train to London", "Platform 3"}};
+                    for (String[] x : e) { java.util.Date y = new java.util.Date(now + Integer.parseInt(x[0]) * day); String b = d.format(y), t0 = x[1].startsWith("All") ? "0000" : x[1].replace(":", ""); c.addAll(java.util.Arrays.asList(b, nm.format(y), x[1], x[2], x[3], b + t0, b + (t0.equals("0000") ? "2359" : t0))); }
+                    s.send(Wire.WEATHER, Wire.fields(w.toArray(new String[0]))); s.send(Wire.CALENDAR, Wire.fields(c.toArray(new String[0])));
+                }
                 if (l.startsWith("gone ")) s.send(Wire.NOTE_GONE, l.substring(5));
                 if (l.equals("call")) s.send(Wire.CALL, "Sam");
                 if (l.equals("incall")) s.send(Wire.IN_CALL, "Sam");
@@ -65,6 +77,7 @@ public class A17Side {
             public void stopTalk() { log("STOP TALK"); }
             public void readAloud(int k) { log("READ " + k); s.sound("audio/amr", new byte[2000]); }
             public void replyTo(int n, String t) { log("REPLY TO " + n + " " + t); s.send(Wire.REPLY, "Sent to Sam"); }
+            public void refresh(String what) { log("REFRESH " + what); }
             public void clearMessages() { log("CLEAR"); }
             public void photo(boolean l, String how, byte[] b) { log("PHOTO " + (l ? "live " : "") + b.length + " " + how); }
             public void ended(Session n, long ms) { log("ended after " + ms / 1000 + "s"); }

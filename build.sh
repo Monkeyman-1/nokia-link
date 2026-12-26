@@ -8,12 +8,12 @@ J21=/usr/lib/jvm/java-21-openjdk-amd64/bin
 SDK=lib/android-all-16-robolectric-13921718.jar
 RES=lib/android-all-10-robolectric-5803371.jar
 MIDP=lib/cldcapi11-2.0.4.jar:lib/midpapi20-2.0.4.jar:lib/microemu-jsr-135-2.0.4.jar:lib/jsr82.jar
-V=1.0.0
-CODE=10
+V=1.1.0
+CODE=11
 # Raise this when Shell.java, the manifest or res changes. The A17 then needs a real install instead of a restart.
-SHELL_CODE=1
+SHELL_CODE=2
 # Only raise this when the Nokia app itself changes, because the Nokia has to be updated by hand.
-NOKIA=1.0.0
+NOKIA=1.1.0
 # Where the A17 app looks for updates. Empty means it doesn't look.
 UPDATES=${UPDATES:-}
 rm -rf build; mkdir -p build/n build/n2 build/a out
@@ -23,7 +23,9 @@ if [ ! -f lib/jsr82.jar ]; then
 fi
 
 # Nokia
-$J8/javac -nowarn -Xlint:-options -source 1.3 -target 1.3 -encoding UTF-8 -bootclasspath $MIDP -d build/n nokia/src/link/*.java
+mkdir -p build/pim
+$J8/javac -nowarn -Xlint:-options -source 1.3 -target 1.3 -bootclasspath $MIDP -d build/pim nokia/pim/javax/microedition/pim/*.java
+$J8/javac -nowarn -Xlint:-options -source 1.3 -target 1.3 -encoding UTF-8 -bootclasspath $MIDP -classpath build/pim -d build/n nokia/src/link/*.java
 cat > build/m.txt <<M
 MIDlet-Name: A17 Link
 MIDlet-Version: $NOKIA
@@ -36,7 +38,7 @@ MicroEdition-Profile: MIDP-2.0
 M
 cp nokia/res/*.png build/n/
 $J8/jar cfm build/raw.jar build/m.txt -C build/n .
-proguard -injars build/raw.jar -outjars build/A17LinkTest.jar -libraryjars $MIDP \
+proguard -injars build/raw.jar -outjars build/A17LinkTest.jar -libraryjars $MIDP:build/pim \
   -microedition -target 1.3 -dontobfuscate -dontoptimize -dontnote -keep 'public class link.App' > build/proguard.txt
 cp build/A17LinkTest.jar out/
 { grep -v '^$' build/m.txt; echo "MIDlet-Jar-URL: A17LinkTest.jar"; echo "MIDlet-Jar-Size: $(stat -c%s out/A17LinkTest.jar)"; } > out/A17LinkTest.jad

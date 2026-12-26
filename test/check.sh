@@ -1,0 +1,7 @@
+#!/bin/bash
+# Checks the Nokia code that needs no screen. Takes a second.
+set -e
+cd "$(dirname "$0")/.."; unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS
+J=/usr/lib/jvm/java-8-openjdk-amd64/bin; rm -rf build/c; mkdir -p build/c
+$J/javac -nowarn -Xlint:-options -encoding UTF-8 -d build/c -sourcepath test/src nokia/src/link/{Gym,Wire,Diary}.java test/src/{Gym,Diary}Check.java 2>&1 | grep -v '^Note' || true
+$J/java -cp build/c link.GymCheck; $J/java -cp build/c link.DiaryCheck

@@ -33,6 +33,7 @@ public final class Wire {
     public static final int READ = 'L';     // text: project key. Read the last answer aloud
     public static final int REPLY_TO = 'W'; // fields: message number, answer
     public static final int CLEAR = 'Z';    // forget all messages
+    public static final int REFRESH = 'r';  // text: "weather" or "calendar"
     public static final int PHOTO = 'O';    // fields: "photo" or "live", how it was taken. Then the picture
 
     // A17 to Nokia
@@ -51,6 +52,13 @@ public final class Wire {
     public static final int SAID = 's';     // fields: project key, Claude's answer
     public static final int TROUBLE = 't';  // fields: project key, what went wrong
     public static final int SOUND = 'S';    // text: sound type, then the sound to play
+
+    /** Fields: place, day, time, degrees, sky, words. Then for each day: day, its name, sky, highest, lowest, chance of rain.
+     *  Without a place, the second field says why there is no weather. A day is a number such as 20261226. */
+    public static final int WEATHER = 'w';
+    /** Fields: "1", day, time. Then for each event: day, its name, time, what, where, start, end. Or "0" and why there is no calendar.
+     *  Start and end are whole, such as 202612261830, by the A17's clock. */
+    public static final int CALENDAR = 'e';
 
     public static final int MAX = 400000;
 

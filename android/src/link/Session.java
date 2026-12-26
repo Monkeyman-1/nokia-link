@@ -27,6 +27,8 @@ public final class Session {
         void readAloud(int key);
         void replyTo(int message, String text);
         void clearMessages();
+        /** The Nokia wants fresh weather or calendar. */
+        void refresh(String what);
         void photo(boolean live, String how, byte[] picture);
         void ended(Session s, long lastedMs);
     }
@@ -84,6 +86,7 @@ public final class Session {
                         break;
                     }
                     case Wire.CLEAR: host.clearMessages(); break;
+                    case Wire.REFRESH: host.refresh(w.text()); break;
                     case Wire.PHOTO: {
                         String[] f = Wire.split(w.first(), 2);
                         host.photo(f[0].equals("live"), f[1], w.rest());

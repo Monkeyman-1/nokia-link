@@ -217,6 +217,12 @@ final class Phone implements Runnable, DiscoveryListener {
                 String[] f = Wire.split(w.text(), 2);
                 screen.answer(w.type, Wire.number(f[0], 0), f[1]);
                 break;
+            case Wire.WEATHER:
+                if (screen.weather(w.text())) save(WEATHER, w.text());
+                break;
+            case Wire.CALENDAR:
+                if (screen.calendar(w.text())) save(CALENDAR, w.text());
+                break;
             case Wire.SOUND:
                 play(w.first(), w.rest());
                 break;
@@ -441,6 +447,16 @@ final class Phone implements Runnable, DiscoveryListener {
         display.flashBacklight(ms * 2);
         try {
             Manager.playTone(84, 200, 100);
+        } catch (Exception e) {
+            // The phone may be on silent.
+        }
+    }
+
+    /** A short high note, for counting down. */
+    void beep() {
+        display.flashBacklight(400);
+        try {
+            Manager.playTone(91, 80, 100);
         } catch (Exception e) {
             // The phone may be on silent.
         }
@@ -731,9 +747,31 @@ final class Phone implements Runnable, DiscoveryListener {
         }
     }
 
-    private static final String ADDRESS = "a17v2", GOODBYE = "bye", CONFIG = "config", CHOICES = "choices";
+    private static final String ADDRESS = "a17v2", GOODBYE = "bye", CONFIG = "config", CHOICES = "choices",
+        WEATHER = "weather", CALENDAR = "calendar", GYM = "gym", DIARY = "diary";
 
     String config() { return load(CONFIG); }
+
+    String weather() { return load(WEATHER); }
+
+    String calendar() { return load(CALENDAR); }
+
+    /** Copies the A17's events into the Nokia's own calendar. Takes a while, and the Nokia may ask permission. */
+    String copyToDiary(String[] events) {
+        try {
+            return Diary.copy(events, new Diary.Memory() {
+                public String load() { return Phone.load(DIARY); }
+
+                public void save(String s) { Phone.save(DIARY, s); }
+            });
+        } catch (Throwable e) {
+            return "This phone won't let apps use its calendar."; // The calendar classes are missing.
+        }
+    }
+
+    String gym() { return load(GYM); }
+
+    void gym(String s) { save(GYM, s); }
 
     String choices() { return load(CHOICES); }
 

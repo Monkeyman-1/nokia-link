@@ -44,8 +44,10 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout page;
     private TextView state, longest, log;
+    /** What the Nokia opens with keys 1 to 4 while they have no project. */
+    private static final String[] SPARE = {"Weather", "Calendar", "Gym timer", "Camera"};
     private final Button[] keys = new Button[9];
-    private Button claude, model;
+    private Button claude, model, town, calendar;
     private TextView spent, photoText;
     private ImageView photo;
     private Bitmap shown;
@@ -102,6 +104,14 @@ public class MainActivity extends Activity {
         heading("Messages");
         button("Change the saved replies", v -> editReplies());
         button("Choose which apps reach the Nokia", v -> chooseApps());
+
+        heading("Weather and calendar");
+        town = button("", v -> askTown());
+        calendar = button("Allow it to read the calendar", v -> {
+            if (!Agenda.allowed(this)) requestPermissions(new String[] {Manifest.permission.READ_CALENDAR}, 3);
+        });
+        TextView credit = text(Weather.CREDIT, 13, SOFT, false);
+        credit.setOnClickListener(v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/"))));
 
         heading("Nokia camera");
         photoText = text("Open More, then Camera on the Nokia. Photos appear here and in the gallery.", 15, SOFT, false);
@@ -170,12 +180,15 @@ public class MainActivity extends Activity {
         if (!nokia.isEmpty() && !nokia.equals(Update.nokiaVersion(this))) {
             sendApp.setText("5. The Nokia has version " + nokia + ". Send it " + Update.nokiaVersion(this));
         }
+        String place = Weather.town(this);
+        town.setText(place.isEmpty() ? "Choose your town" : "Town: " + place);
+        done(calendar, Agenda.allowed(this));
         done(claude, !Setup.claudeKey(this).isEmpty());
         model.setText("Model: " + Setup.MODEL_NAMES[Setup.model(this)]);
         spent.setText(String.format(java.util.Locale.UK, "Spent from here so far: about $%.2f", Setup.spent(this)));
         for (int i = 1; i <= 9; i++) {
             String name = Setup.name(this, i);
-            keys[i - 1].setText(name.isEmpty() ? i + ". Empty" : i + ". " + name);
+            keys[i - 1].setText(i + ". " + (!name.isEmpty() ? name : i <= SPARE.length ? SPARE[i - 1] + " (no project)" : "Empty"));
             keys[i - 1].setTextColor(name.isEmpty() ? SOFT : INKDARK);
             keys[i - 1].setBackground(panel(name.isEmpty() ? PANEL : PALE));
         }
@@ -211,6 +224,7 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         if (granted(Manifest.permission.BLUETOOTH_CONNECT)) startLink();
+        if (code == 3 && LinkService.live != null) LinkService.live.tellNews();
         refresh();
     }
 
@@ -344,6 +358,43 @@ public class MainActivity extends Activity {
             Setup.about(this, key), words | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         dialog("Key " + key, f, () -> Setup.project(this, key, name.getText().toString(), picture[0],
             about.getText().toString())).show();
+    }
+
+    private void askTown() {
+        LinearLayout f = form();
+        EditText e = field(f, "Town or postcode. Only this is sent to the weather service.", "",
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        new AlertDialog.Builder(this).setTitle("Your town").setView(f).setNegativeButton("Cancel", null)
+            .setPositiveButton("Search", (d, w) -> {
+                String name = e.getText().toString().trim();
+                if (!name.isEmpty()) findTown(name);
+            }).show();
+    }
+
+    private void findTown(String name) {
+        new Thread(() -> {
+            List<Weather.Town> found = null;
+            try {
+                found = Weather.search(name);
+            } catch (IOException e) {
+                Results.log(this, "Looking for a town failed: " + e.getMessage());
+            }
+            List<Weather.Town> all = found;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (all == null || all.isEmpty()) {
+                    toast(all == null ? "Couldn't reach the weather service. Is the A17 online?" : "No town with that name");
+                    return;
+                }
+                String[] names = new String[all.size()];
+                for (int i = 0; i < names.length; i++) names[i] = all.get(i).name + "\n" + all.get(i).where;
+                new AlertDialog.Builder(this).setTitle("Which one?").setItems(names, (d, n) -> {
+                    Weather.town(this, all.get(n));
+                    if (LinkService.live != null) LinkService.live.tellNews();
+                    refresh();
+                }).show();
+            });
+        }).start();
     }
 
     private void editReplies() {

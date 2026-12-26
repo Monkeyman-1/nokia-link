@@ -5,7 +5,7 @@ J=/usr/lib/jvm/java-8-openjdk-amd64/bin; rm -rf build/t test/out; mkdir -p build
 BT=lib/bluecove-2.1.0.jar:lib/bluecove-emu-2.1.0.jar
 ME=lib/microemulator.jar
 $J/javac -encoding UTF-8 -nowarn -d build/t/a -cp $BT android/src/link/*.java test/src/A17Side.java || exit 1
-$J/javac -encoding UTF-8 -nowarn -d build/t/n -cp $BT:$ME:lib/microemu-jsr-135-2.0.4.jar test/src/NokiaSide.java test/src/javax/microedition/media/Manager.java || exit 1
+$J/javac -encoding UTF-8 -nowarn -d build/t/n -cp $BT:$ME:lib/microemu-jsr-135-2.0.4.jar -sourcepath test/src test/src/NokiaSide.java test/src/javax/microedition/pim/PIM.java test/src/javax/microedition/media/Manager.java || exit 1
 $J/java -cp $BT com.intel.bluetooth.emu.EmuServer > test/out/radio.txt 2>&1 & R=$!
 trap 'kill $R $A $N 2>/dev/null' EXIT
 sleep 2; mkfifo test/out/a test/out/n
@@ -25,7 +25,13 @@ elif [ "$1" = calls ]; then
 elif [ "$1" = exit ]; then
   sleep 6; a call; sleep 1; n key -6; sleep 1; a incall; sleep 1; n key -7; sleep 1; n shot e1-ended; n key -7; n key -7; sleep 1; n shot e2-asks; a msg; sleep 1; n shot e3-still-open; sleep 1
 elif [ "$1" = camera ]; then
-  sleep 6; n key 35; sleep 1; n shot k0-more; n key 50; sleep 1; n shot k1-camera; n key -5; sleep 2; n shot k2-sent; n key -6; sleep 2; n shot k3-live; n key -5; sleep 1; n key -7; n key -7; sleep 1
+  sleep 6; n key 35; sleep 1; n shot k0-more; n key 52; sleep 1; n shot k1-camera; n key -5; sleep 2; n shot k2-sent; n key -6; sleep 2; n shot k3-live; n key -5; sleep 1; n key -7; n key -7; sleep 1
+elif [ "$1" = news ]; then
+  sleep 6; n shot w0-home; n key 49; sleep 1; n shot w1-waiting; n key -7; a news; sleep 1; n key 49; sleep 1; n shot w2-weather; n key -6; sleep 1; n shot w3-week; n key -7; n key -5; sleep 1; n shot w4-calendar
+  n key -2; n key -5; sleep 1; n shot w5-event; n key -5; n key -6; sleep 2; n shot w5-copied; n key -6; sleep 1; n shot w5-again; n key -7; n key 35; sleep 1; n shot w6-more; n key -1; sleep 1; n shot w6-more-end; a quit; sleep 3; n shot w7-off; n key -7; n key 49; sleep 1; n shot w8-still-there
+elif [ "$1" = gym ]; then
+  sleep 6; n key 51; sleep 1; n shot g0-set-up; n key -2; n key -4; sleep 1; n shot g1-work; n key -2; n key -3; n key -3; n key -3; n key -3; n key -3; n key -3; n key -1; n key -1; n key -3; n key -3; n key -3; n key -5; sleep 2; n shot g2-running
+  n key -5; sleep 1; n shot g3-paused; n key -5; sleep 9; n shot g4-rest; n key -7; sleep 1; n shot g5-home; a call; sleep 1; n shot g6-call; a callend; sleep 1; n key -5; sleep 9; n key 51; sleep 1; n shot g7-later; n key -6; sleep 1; n shot g8-reset
 elif [ "$1" = messages ]; then
   sleep 6; a setup; a "note 1|Mum|WhatsApp|09:12|Lunch on Sunday?|1|0"; a "note 2|Gym|Gmail|09:30|Your class moved to 18:00|0|1"; sleep 1; n shot m0-popup; n key -7; sleep 1
   a "note 3|Sam|WhatsApp|09:38|Are you coming tonight? We're meeting at the usual place at eight, and Alex is bringing the board game.|1|1"; sleep 1; n shot m1-popup; n key -5; sleep 1; n shot m2-message

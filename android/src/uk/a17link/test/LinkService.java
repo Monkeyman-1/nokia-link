@@ -181,6 +181,7 @@ public class LinkService extends Service implements Session.Host {
         if (s != null && s.quietMs() > NOKIA_QUIET_MS) s.close();
         getSystemService(NotificationManager.class).notify(1, note());
         tellBattery(false);
+        if (isLinked() && SystemClock.elapsedRealtime() - newsAt > NEWS_MS) tellNews();
         main.postDelayed(this::watch, 5000);
     }
 
@@ -191,6 +192,20 @@ public class LinkService extends Service implements Session.Host {
         battery = now;
         quietly(Wire.STATUS, "" + now);
     }
+
+    private static final int NEWS_MS = 30 * 60 * 1000;
+    private volatile long newsAt;
+
+    /** Sends the weather and the next events. Fetching takes a moment, so not on the main thread. */
+    void tellNews() {
+        newsAt = SystemClock.elapsedRealtime();
+        new Thread(() -> {
+            quietly(Wire.CALENDAR, Agenda.forNokia(this));
+            quietly(Wire.WEATHER, Weather.forNokia(this));
+        }, "news").start();
+    }
+
+    @Override public void refresh(String what) { tellNews(); }
 
     /** Sends the projects and saved replies, after a change or for a new link. */
     void tellSetup() { quietly(Wire.CONFIG, Setup.forNokia(this)); }
@@ -264,6 +279,7 @@ public class LinkService extends Service implements Session.Host {
         main.post(() -> {
             tellSetup();
             tellBattery(true);
+            tellNews();
             Notes.again();
             Calls.again();
         });

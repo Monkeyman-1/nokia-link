@@ -25,8 +25,11 @@ To release, raise `V` and `CODE` in `build.sh` (and `NOKIA` if the Nokia app cha
 
 ## Tests
 
-- `test/run-link.sh`, and the same with `calls`, `messages`, `camera`, `exit`, `silent` or `reverse`, runs the real Nokia app in an emulator
+- `test/check.sh` checks the gym timer's counting, and that copying into the Nokia's calendar never touches its owner's own entries
+- `test/run-link.sh`, and the same with `calls`, `messages`, `camera`, `news`, `gym`, `exit`, `silent` or `reverse`, runs the real Nokia app in an emulator
   against the A17's link code, over emulated Bluetooth. Run them one at a time.
 - `test/droid/run.sh` runs the A17 app in a simulated Android 16. Its `lib/` comes from
   `mvn dependency:copy-dependencies -DoutputDirectory=lib` in that folder. `stubs/` stands in for two
   small AndroidX test parts.
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
