@@ -1,6 +1,5 @@
 package link;
 
-import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -20,13 +19,11 @@ import javax.microedition.io.StreamConnectionNotifier;
 import javax.microedition.lcdui.Display;
 import javax.microedition.media.Manager;
 import javax.microedition.media.Player;
-import javax.microedition.media.control.RecordControl;
 import javax.microedition.media.control.VideoControl;
 import javax.microedition.rms.RecordStore;
 
 /** Keeps the link to the A17 alive and passes things between it and the screen. */
 final class Phone implements Runnable, DiscoveryListener {
-    static final int RECORD_MS = 30000;
     private static final int PING_MS = 5000;
     private static final int DEAD_MS = 20000;
 
@@ -211,12 +208,6 @@ final class Phone implements Runnable, DiscoveryListener {
             case Wire.NOTE_GONE:
                 screen.noteGone(w.text());
                 break;
-            case Wire.HEARD:
-            case Wire.SAID:
-            case Wire.TROUBLE:
-                String[] f = Wire.split(w.text(), 2);
-                screen.answer(w.type, Wire.number(f[0], 0), f[1]);
-                break;
             case Wire.WEATHER:
                 if (screen.weather(w.text())) save(WEATHER, w.text());
                 break;
@@ -226,9 +217,6 @@ final class Phone implements Runnable, DiscoveryListener {
             case Wire.PLAN:
                 screen.plan(w.text());
                 save(PLAN, w.text());
-                break;
-            case Wire.SOUND:
-                play(w.first(), w.rest());
                 break;
             case Wire.CALL:
                 screen.call(w.text());
@@ -497,108 +485,6 @@ final class Phone implements Runnable, DiscoveryListener {
             ringer = null;
         }
         display.vibrate(0);
-    }
-
-    // ---- Recording ----
-
-    private volatile boolean cutShort;
-
-    private volatile boolean dropped;
-    private volatile boolean recording;
-
-    void finishRecording() { cutShort = true; }
-
-    void dropRecording() {
-        dropped = true;
-        cutShort = true;
-    }
-
-    /** Records a question for the project on this key and sends it. False if the last one is still finishing. */
-    synchronized boolean record(final int key) {
-        if (recording) return false;
-        recording = true;
-        cutShort = false;
-        dropped = false;
-        hush();
-        new Thread(new Runnable() {
-            public void run() {
-                try {
-                    recordNow(key);
-                } finally {
-                    recording = false;
-                }
-            }
-        }).start();
-        return true;
-    }
-
-    // ---- Playing an answer ----
-
-    private Player voice;
-
-    private void play(String kind, byte[] sound) {
-        hush();
-        if (!screen.wantsSound()) return;
-        synchronized (this) {
-            try {
-                voice = Manager.createPlayer(new java.io.ByteArrayInputStream(sound), kind);
-                voice.start();
-            } catch (Throwable e) {
-                voice = null;
-                screen.notice("Reading aloud", "This phone can't play the sound: " + message(e));
-            }
-        }
-    }
-
-    synchronized void hush() {
-        if (voice != null) voice.close();
-        voice = null;
-    }
-
-    private static final String[] SMALL = {"capture://audio?encoding=audio/amr", "capture://audio?encoding=amr",
-        "capture://audio", "capture://audio?encoding=pcm&rate=8000&bits=16&channels=1"};
-
-    private void recordNow(int key) {
-        String[] ways = SMALL;
-        String why = "";
-        for (int i = 0; i < ways.length; i++) {
-            Player p = null;
-            try {
-                p = Manager.createPlayer(ways[i]);
-                p.realize();
-                RecordControl rc = (RecordControl) p.getControl("RecordControl");
-                if (rc == null) throw new IOException("no recorder");
-                ByteArrayOutputStream sound = new ByteArrayOutputStream();
-                rc.setRecordStream(sound);
-                rc.startRecord();
-                p.start();
-                long began = System.currentTimeMillis();
-                screen.recording(began);
-                while (running && !cutShort && System.currentTimeMillis() - began < RECORD_MS) {
-                    pause(100);
-                }
-                rc.commit();
-                String kind = rc.getContentType();
-                p.close();
-                p = null;
-                byte[] data = sound.toByteArray();
-                if (data.length == 0) throw new IOException("empty recording");
-                if (dropped) return;
-                screen.sending(key);
-                if (!send(Wire.TALK, Wire.pair(Wire.fields(new String[] {"" + key, kind}), data))) {
-                    screen.answer(Wire.TROUBLE, key, "The link dropped before it was sent.");
-                }
-                return;
-            } catch (SecurityException e) {
-                screen.answer(Wire.TROUBLE, key, "Recording was not allowed.");
-                return;
-            } catch (Throwable e) {
-                why = e.toString();
-            } finally {
-                if (p != null) p.close();
-            }
-        }
-        screen.answer(Wire.TROUBLE, key, "The Nokia can't record: " + why);
     }
 
     // ---- Camera ----

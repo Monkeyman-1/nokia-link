@@ -50,10 +50,7 @@ public class LinkService extends Service implements Session.Host {
     private MediaPlayer finder;
     private int volumeBefore = -1;
     private Speech speech;
-    private Claude claude;
-    private Aloud aloud;
     private int battery = -1;
-    private volatile int turn; // goes up with every question and every cancel
     /** Everything for the Nokia goes through here, so that it arrives in the right order. */
     private final java.util.concurrent.ExecutorService post = java.util.concurrent.Executors.newSingleThreadExecutor();
 
@@ -73,8 +70,7 @@ public class LinkService extends Service implements Session.Host {
             running = true;
             live = this;
             speech = new Speech(this);
-            claude = new Claude(this);
-            aloud = new Aloud(this);
+            Setup.forgetClaude(this);
             new Thread(this::listen, "listen").start();
             new Thread(this::call, "call").start();
             main.postDelayed(this::watch, 5000);
@@ -90,8 +86,6 @@ public class LinkService extends Service implements Session.Host {
         closeQuietly(server);
         Session s = session;
         if (s != null) s.close();
-        if (claude != null) claude.cancel();
-        if (aloud != null) aloud.close();
         post.shutdown();
         super.onDestroy();
     }
@@ -210,7 +204,7 @@ public class LinkService extends Service implements Session.Host {
 
     @Override public void refresh(String what) { tellNews(); }
 
-    /** Sends the projects and saved replies, after a change or for a new link. */
+    /** Sends the saved replies, after a change or for a new link. */
     void tellSetup() { quietly(Wire.CONFIG, Setup.forNokia(this)); }
 
     /** Sends without a line in the results. */
@@ -367,68 +361,6 @@ public class LinkService extends Service implements Session.Host {
     /** Like reply, but not worth a line in the results. */
     private void tell(String text) {
         quietly(Wire.REPLY, text);
-    }
-
-    // ---- Talking to Claude ----
-
-    @Override public void talk(int key, String kind, byte[] sound) {
-        int mine = ++turn;
-        claude.cancel();
-        long arrived = SystemClock.elapsedRealtime();
-        Results.log(this, "Question on key " + key + ": " + (sound.length / 1024 + 1) + " KB, " + kind);
-        main.post(() -> speech.listen(sound, x -> { }, heard -> {
-            if (mine != turn) return;
-            Results.log(this, "Words after " + seconds(arrived));
-            if (Speech.failed(heard)) say(Wire.TROUBLE, key, heard + ".");
-            else think(key, heard, mine);
-        }));
-    }
-
-    @Override public void ask(int key, String question) { think(key, question, ++turn); }
-
-    private void think(int key, String question, int mine) {
-        say(Wire.HEARD, key, question);
-        long began = SystemClock.elapsedRealtime();
-        new Thread(() -> {
-            try {
-                String answer = claude.ask(key, question);
-                if (answer == null || mine != turn) return;
-                Results.log(this, "Claude answered after " + seconds(began));
-                say(Wire.SAID, key, answer);
-            } catch (Claude.Trouble e) {
-                if (mine != turn) return;
-                Results.log(this, "No answer after " + seconds(began));
-                say(Wire.TROUBLE, key, e.getMessage());
-            }
-        }, "claude").start();
-    }
-
-    private void say(int type, int key, String text) {
-        quietly(type, Wire.fields(new String[] {"" + key, Setup.plain(text)}));
-    }
-
-    private static String seconds(long since) { return (SystemClock.elapsedRealtime() - since) / 100 / 10.0 + " s"; }
-
-    @Override public void newTalk(int key) {
-        turn++;
-        claude.forget(key);
-    }
-
-    @Override public void stopTalk() {
-        turn++;
-        claude.cancel();
-    }
-
-    @Override public void readAloud(int key) {
-        String text = Setup.plain(claude.last(key));
-        if (text.isEmpty()) return;
-        long began = SystemClock.elapsedRealtime();
-        main.post(() -> aloud.say(text, (sound, trouble) -> {
-            Results.log(this, sound == null ? "Reading aloud failed: " + trouble
-                : "Read aloud: " + (sound.length / 1024 + 1) + " KB after " + seconds(began));
-            if (sound == null) post(s -> s.message("Reading aloud", trouble));
-            else post(s -> s.sound("audio/amr", sound));
-        }));
     }
 
     // ---- Messages and photos ----

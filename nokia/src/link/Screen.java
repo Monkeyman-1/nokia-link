@@ -17,10 +17,8 @@ import javax.microedition.lcdui.TextField;
 /** Everything the Nokia shows, and what each key does. */
 final class Screen extends Canvas implements CommandListener {
     // What is on screen
-    private static final int OPENING = 0, HOME = 1, LISTEN = 2, ANSWER = 3, MESSAGES = 4, MESSAGE = 5, CALL = 6,
+    private static final int OPENING = 0, HOME = 1, MESSAGES = 4, MESSAGE = 5, CALL = 6,
         TALKING = 7, FIND = 8, MORE = 9, SETTINGS = 10, TEXT = 11, CAMERA = 12, WEATHER = 13, WEEK = 14, CALENDAR = 15, GYM = 16, PLAN = 17;
-    // How far a question has got
-    private static final int SENDING = 0, THINKING = 1, DONE = 2, FAILED = 3;
 
     private static final int LEFT = -6, RIGHT = -7, MIDDLE = -5;
     /** The green and red keys. Most Nokias keep these to themselves, but if they arrive they should work. */
@@ -31,14 +29,13 @@ final class Screen extends Canvas implements CommandListener {
     private static final int TOP_LEFT = Graphics.LEFT | Graphics.TOP, TOP_RIGHT = Graphics.RIGHT | Graphics.TOP;
 
     // Pictures in icons.png
-    private static final int ICON = 34, PROJECT_ICONS = 12, MAIL = 12, FINDER = 13, SQUARES = 14, LINK = 15, GEAR = 3, LENS = 11,
+    private static final int ICON = 34, MAIL = 12, FINDER = 13, SQUARES = 14, LINK = 15, GEAR = 3, LENS = 11,
         FOLDER = 10, TOOLS = 16, SKY = 20; // the last two count on into tools.png and sky.png
 
-    private static final String[] MENU = {"Talk", "Type a question", "New conversation", "Settings", "Help"};
-    private static final String HELP = "Press 1 to 9 to talk to that project. Speak, then press the middle button to send."
-        + " Press it again to reply. Keys 1 to 5 without a project open the weather, calendar, gym timer, camera and day plan."
-        + "\n\n* shows messages from your A17.\n0 makes your A17 ring.\n# opens More."
-        + "\n\nIn Calendar, Copy puts the chosen event in the Nokia's own calendar. To send many at once, use the A17 app. Neither touches what you wrote there yourself."
+    private static final String HELP = "Keys 1 to 9 open what is on the screen.\n\n* shows messages from your A17.\n0 makes your A17 ring."
+        + "\n# opens More, and brings you back here from anywhere."
+        + "\n\nIn Calendar, Copy puts the chosen event in the Nokia's own calendar. To send many at once, use the A17 app."
+        + " Neither touches what you wrote there yourself."
         + "\n\nThe red key closes this app.";
 
     private final Phone phone;
@@ -60,21 +57,10 @@ final class Screen extends Canvas implements CommandListener {
     private volatile String text = "";
 
     // Home
-    private final String[] names = new String[9];
-    private final int[] pictures = new int[9];
     private volatile String[] saved = new String[0];
     private volatile int at;           // the highlighted key: 0 to 8 are 1 to 9, then star, 0 and hash
-    private volatile boolean menu;
-    private volatile int menuAt;
     private volatile int battery = -1;
     private volatile long exitAsked;
-
-    // Talking to a project
-    private volatile int key;
-    private volatile int stage;
-    private volatile String question = "";
-    private volatile String said = "";
-    private volatile long recordingSince;
 
     // Messages: each is {number, who, app, time, text, can be answered}
     private final Vector notes = new Vector();
@@ -95,18 +81,17 @@ final class Screen extends Canvas implements CommandListener {
     private boolean ticking;
 
     // Settings
-    private volatile boolean readAloud, lightUp = true;
-    private volatile int settingAt, moreAt;
+    private volatile boolean lightUp = true;
+    private volatile int moreAt;
 
     // Typing
     private final Command send = new Command("Send", Command.OK, 1), cancel = new Command("Back", Command.BACK, 2);
-    private volatile String typingFor; // a message number, or null for a question
+    private volatile String typingFor; // a message number
 
     Screen(Phone phone, Display display) {
         this.phone = phone;
         this.display = display;
         setFullScreenMode(true);
-        for (int i = 0; i < 9; i++) names[i] = "";
         String c = phone.config();
         if (c != null) config(c);
         String w = phone.weather(), e = phone.calendar(), y = phone.gym();
@@ -117,7 +102,6 @@ final class Screen extends Canvas implements CommandListener {
         if (y != null) gym.load(y);
         String s = phone.choices();
         if (s != null && s.length() == 2) {
-            readAloud = s.charAt(0) == '1';
             lightUp = s.charAt(1) == '1';
         }
     }
@@ -139,15 +123,10 @@ final class Screen extends Canvas implements CommandListener {
     void linkEnded() {
         if (view == CALL || view == TALKING) text("WhatsApp call", "The link to your A17 ended. If you are still on the call, end it there.");
         if (view == FIND) show(HOME);
-        if (view == ANSWER && stage < DONE) answer(Wire.TROUBLE, key, "The link to your A17 dropped.");
     }
 
     void config(String s) {
         String[] f = Wire.split(s, 18);
-        for (int i = 0; i < 9; i++) {
-            names[i] = f[i * 2];
-            pictures[i] = Math.max(0, Math.min(PROJECT_ICONS - 1, Wire.number(f[i * 2 + 1], 0)));
-        }
         Vector v = new Vector();
         for (int i = 18; i < f.length && v.size() < 9; i++) if (f[i].length() > 0) v.addElement(f[i]);
         String[] all = new String[v.size()];
@@ -197,9 +176,9 @@ final class Screen extends Canvas implements CommandListener {
             if (view == MESSAGES && noteAt > 0 && noteAt < notes.size() - 1) noteAt++;
         }
         if (open != null && open[0].equals(f[0])) open = f;
-        if (fresh && view != LISTEN && view != CALL && view != TALKING) {
+        if (fresh && view != CALL && view != TALKING) {
             if (lightUp) phone.alert(500);
-            if (view == HOME && !menu) popup = f;
+            if (view == HOME) popup = f;
         }
         repaint();
     }
@@ -220,47 +199,10 @@ final class Screen extends Canvas implements CommandListener {
         }
     }
 
-    void answer(int kind, int from, String s) {
-        if (from != key || (view != ANSWER && view != LISTEN)) return;
-        if (view == LISTEN && kind != Wire.TROUBLE) return; // The next question is already being asked.
-        if (kind == Wire.HEARD) {
-            question = s;
-            stage = THINKING;
-        } else {
-            said = s;
-            stage = kind == Wire.SAID ? DONE : FAILED;
-            if (view == LISTEN) question = "";
-            scroll = 0;
-            if (kind == Wire.SAID) {
-                if (readAloud) phone.sendLater(Wire.READ, "" + key);
-                else phone.alert(150);
-            }
-            view = ANSWER;
-        }
-        repaint();
-    }
-
-    /** The recording is finished and on its way. */
-    void sending(int k) {
-        question = "";
-        said = "";
-        stage = SENDING;
-        key = k;
-        show(ANSWER);
-    }
-
-    void recording(long since) {
-        recordingSince = since;
-        repaint();
-    }
-
     void call(String who) {
         title = who;
         popup = null;
-        menu = false;
-        if (view == LISTEN) phone.dropRecording();
         phone.closeCamera();
-        phone.hush();
         show(CALL);
         if (display.getCurrent() != this) display.setCurrent(this); // It may cover a half typed answer.
     }
@@ -281,13 +223,13 @@ final class Screen extends Canvas implements CommandListener {
         if (view == TALKING) {
             text = s;
             repaint();
-        } else if (view != CALL && view != LISTEN) {
+        } else if (view != CALL) {
             text("A17", s);
         }
     }
 
     void notice(String t, String s) {
-        if (view != CALL && view != TALKING && view != LISTEN) text(t, s);
+        if (view != CALL && view != TALKING) text(t, s);
     }
 
     /** What the camera is doing, or an empty text when it is ready. */
@@ -309,8 +251,6 @@ final class Screen extends Canvas implements CommandListener {
     boolean ringing() { return view == CALL; }
 
     boolean talking() { return view == TALKING; }
-
-    boolean wantsSound() { return view == ANSWER; }
 
     private volatile int after = HOME; // where a text goes back to
 
@@ -345,7 +285,6 @@ final class Screen extends Canvas implements CommandListener {
         boolean middle = k == MIDDLE || (k < 0 && k != LEFT && k != RIGHT && getGameAction(k) == FIRE);
         int step = move(k);
         int number = k >= KEY_NUM1 && k <= KEY_NUM9 ? k - KEY_NUM0 : 0;
-        phone.hush();
         if (k == KEY_POUND && view != HOME && view != CALL && view != TALKING && view != OPENING) {
             leave();
             show(HOME);
@@ -357,23 +296,7 @@ final class Screen extends Canvas implements CommandListener {
                 break;
             case HOME:
                 if (popup != null) popupKey(k, middle);
-                else if (menu) menuKey(k, middle, step, number);
                 else homeKey(k, middle, number);
-                break;
-            case LISTEN:
-                if (middle) phone.finishRecording();
-                else if (k == RIGHT) {
-                    leave();
-                    show(HOME);
-                }
-                break;
-            case ANSWER:
-                if (step != 0) scroll(step);
-                else if (k == RIGHT) {
-                    leave();
-                    show(HOME);
-                } else if (stage >= DONE && middle) talk(key);
-                else if (stage == DONE && k == LEFT) phone.sendLater(Wire.READ, "" + key);
                 break;
             case MESSAGES:
                 messagesKey(k, middle, step);
@@ -451,18 +374,16 @@ final class Screen extends Canvas implements CommandListener {
                 gymKey(k, middle);
                 break;
             case MORE:
-                if (step != 0) moreAt = (moreAt + step + MORES) % MORES;
+                if (step != 0) moreAt = (moreAt + step + TOOL.length) % TOOL.length;
                 else if (k == RIGHT) show(HOME);
-                else if (middle || number > 0 && number <= MORES) more(number > 0 ? number - 1 : moreAt);
+                else if (middle || number > 0 && number <= TOOL.length) more(number > 0 ? number - 1 : moreAt);
                 repaint();
                 break;
             case SETTINGS:
-                if (step != 0) settingAt = (settingAt + 2 + step) % 2;
-                else if (k == RIGHT) show(MORE);
-                else if (middle || number == 1 || number == 2) {
-                    if ((number > 0 ? number - 1 : settingAt) == 0) readAloud = !readAloud;
-                    else lightUp = !lightUp;
-                    phone.choices((readAloud ? "1" : "0") + (lightUp ? "1" : "0"));
+                if (k == RIGHT) show(HOME);
+                else if (middle || number == 1) {
+                    lightUp = !lightUp;
+                    phone.choices("0" + (lightUp ? "1" : "0")); // The first was for reading answers aloud, before 1.3.
                 }
                 repaint();
                 break;
@@ -475,8 +396,6 @@ final class Screen extends Canvas implements CommandListener {
 
     /** Stops whatever belongs to the view that is being closed. */
     private void leave() {
-        if (view == LISTEN) phone.dropRecording();
-        if (view == ANSWER && stage < DONE) phone.sendLater(Wire.STOP_TALK);
         if (view == FIND) phone.sendLater(Wire.FIND_STOP);
         if (view == CAMERA) phone.closeCamera();
     }
@@ -490,18 +409,19 @@ final class Screen extends Canvas implements CommandListener {
         if (k < 0 && k != LEFT && k != RIGHT && !middle) {
             int a = getGameAction(k);
             int d = a == UP ? -3 : a == DOWN ? 3 : a == Canvas.LEFT ? -1 : a == Canvas.RIGHT ? 1 : 0;
+            if (at == DAY && d == 1) d = 2;
             at = (at + d + 12) % 12;
+            if (at == DAY + 1) at = DAY;
         } else if (k == RIGHT) {
             // A key pressed once too often must not close the app.
             long now = System.currentTimeMillis();
             if (now - exitAsked < 5000 && now - exitAsked > 400) phone.app.quit();
             else if (now - exitAsked >= 5000) exitAsked = now;
         } else if (k == LEFT) {
-            menuAt = 0;
-            menu = true;
+            messages();
         } else if (number > 0) {
-            at = number - 1;
-            talk(number);
+            at = number == DAY + 2 ? DAY : number - 1;
+            more(tool(at));
         } else if (k == KEY_STAR || middle && at == 9) {
             messages();
         } else if (k == KEY_NUM0 || middle && at == 10) {
@@ -512,34 +432,7 @@ final class Screen extends Canvas implements CommandListener {
         } else if (k == KEY_POUND || middle && at == 11) {
             show(MORE);
         } else if (middle) {
-            talk(at + 1);
-        }
-        repaint();
-    }
-
-    private void menuKey(int k, boolean middle, int step, int number) {
-        if (step != 0) {
-            menuAt = (menuAt + step + MENU.length) % MENU.length;
-        } else if (k == RIGHT || k == LEFT) {
-            menu = false;
-        } else if (middle || number > 0 && number <= MENU.length) {
-            menu = false;
-            int pick = number > 0 ? number - 1 : menuAt;
-            int project = at < 9 ? at + 1 : 1;
-            if (pick == 0) {
-                talk(project);
-            } else if (pick == 1) {
-                if (chosen(project)) type(null, names[project - 1]);
-            } else if (pick == 2) {
-                if (chosen(project)) {
-                    phone.sendLater(Wire.NEW_TALK, "" + project);
-                    text(names[project - 1], "The next question starts a new conversation.");
-                }
-            } else if (pick == 3) {
-                show(SETTINGS);
-            } else {
-                text("Help", HELP);
-            }
+            more(tool(at));
         }
         repaint();
     }
@@ -591,11 +484,15 @@ final class Screen extends Canvas implements CommandListener {
         text(open == null ? "Message" : open[1], "Sending: " + s);
     }
 
-    private static final int MORES = 8;
-    private static final String[] TOOL = {"Weather", "Calendar", "Gym timer", "Camera", "Day plan"};
-    private static final int[] TOOL_ICONS = {TOOLS, TOOLS + 1, TOOLS + 2, LENS, TOOLS + 3};
+    private static final String[] TOOL = {"Weather", "Calendar", "Gym timer", "Camera", "Day plan", "Settings", "Connection", "Help"};
+    private static final int[] TOOL_ICONS = {TOOLS, TOOLS + 1, TOOLS + 2, LENS, TOOLS + 3, GEAR, LINK, FOLDER};
 
-    private void tool(int n) {
+    private static final int DAY = 4; // the day plan's place in TOOL, and the first of its keys
+
+    /** What is on this key, as its place in More. The day plan has both 5 and 6. */
+    private static int tool(int key) { return key <= DAY ? key : key - 1; }
+
+    private void more(int n) {
         if (n == 0) {
             show(WEATHER);
             phone.sendLater(Wire.REFRESH, "weather");
@@ -605,11 +502,17 @@ final class Screen extends Canvas implements CommandListener {
             show(GYM);
         } else if (n == 3) {
             openCamera();
-        } else {
+        } else if (n == DAY) {
             planDay = 0;
             planAt = -1;
             show(PLAN);
             phone.sendLater(Wire.REFRESH, "plan");
+        } else if (n == 5) {
+            show(SETTINGS);
+        } else if (n == 6) {
+            text("Connection", connection());
+        } else {
+            text("Help", HELP);
         }
     }
 
@@ -644,13 +547,6 @@ final class Screen extends Canvas implements CommandListener {
         phone.sendLater(Wire.REFRESH, "calendar");
     }
 
-    private void more(int pick) {
-        if (pick < TOOL.length) tool(pick);
-        else if (pick == 5) show(SETTINGS);
-        else if (pick == 6) text("Connection", connection());
-        else text("Help", HELP);
-    }
-
     private String connection() {
         long since = phone.linkedAt;
         return phone.status + (since == 0 ? "" : " for " + time(System.currentTimeMillis() - since))
@@ -661,26 +557,6 @@ final class Screen extends Canvas implements CommandListener {
         if (phone.linked()) return true;
         text("Not linked", "Your A17 is off, out of range, or its A17 Link app is stopped.");
         return false;
-    }
-
-    private boolean chosen(int project) {
-        if (names[project - 1].length() == 0) {
-            text("Key " + project, "Nothing is on this key yet. Add a project in the A17 app.");
-            return false;
-        }
-        return linkedOrSay();
-    }
-
-    private void talk(int project) {
-        if (project <= TOOL.length && names[project - 1].length() == 0) {
-            tool(project - 1);
-            return;
-        }
-        if (!chosen(project)) return;
-        key = project;
-        recordingSince = 0;
-        show(LISTEN);
-        if (!phone.record(project)) show(HOME);
     }
 
     // ---- Typing, with the Nokia's own text screen ----
@@ -698,14 +574,7 @@ final class Screen extends Canvas implements CommandListener {
         String s = ((TextBox) d).getString().trim();
         display.setCurrent(this);
         if (c != send || s.length() == 0) return;
-        if (typingFor != null) {
-            answerNote(typingFor, s);
-        } else if (linkedOrSay()) {
-            sending(at < 9 ? at + 1 : 1);
-            question = s;
-            stage = THINKING;
-            phone.sendLater(Wire.ASK, Wire.fields(new String[] {"" + key, s}));
-        }
+        answerNote(typingFor, s);
     }
 
     // ---- Drawing ----
@@ -720,8 +589,6 @@ final class Screen extends Canvas implements CommandListener {
         switch (view) {
             case OPENING: opening(g, y, w, foot); break;
             case HOME: home(g, y, w, foot); break;
-            case LISTEN: listen(g, y, w, foot); break;
-            case ANSWER: answer(g, y, w, foot); break;
             case MESSAGES: messages(g, y, w, foot); break;
             case MESSAGE: message(g, y, w, foot); break;
             case CALL: call(g, y, w, foot, "is calling your A17", "", "Answer", "", "Decline"); break;
@@ -793,19 +660,20 @@ final class Screen extends Canvas implements CommandListener {
         for (int i = 0; i < 12; i++) {
             int x = 5 + i % 3 * cw, t = y + i / 3 * ch;
             boolean on = i == at;
-            String name = i < 9 ? names[i] : i == 9 ? (notes.size() == 0 ? "Messages" : notes.size() == 1 ? "1 message" : notes.size() + " messages")
+            String name = i < 9 ? TOOL[tool(i)] : i == 9 ? (notes.size() == 0 ? "Messages" : notes.size() == 1 ? "1 message" : notes.size() + " messages")
                 : i == 10 ? "Find" : "More";
-            boolean tool = i < TOOL.length && name.length() == 0;
-            if (tool) name = TOOL[i];
-            boolean empty = name.length() == 0;
+            if (i == DAY) {
+                planTile(g, x, t, 2 * cw - 1, ch - 1, on);
+                i++;
+                continue;
+            }
             if (on) glow(g, x, t, cw - 1, ch - 1);
             g.setFont(smallBold);
-            g.setColor(on ? DARK : empty ? DIM : INK);
+            g.setColor(on ? DARK : INK);
             g.drawString(i < 9 ? "" + (i + 1) : i == 9 ? "*" : i == 10 ? "0" : "#", x + 5, t + 2, TOP_LEFT);
-            if (empty) continue;
             int line = small.getHeight();
             int from = t + Math.max(0, (ch - ICON - line) / 2);
-            icon(g, tool ? TOOL_ICONS[i] : i < 9 ? pictures[i] : i == 9 ? MAIL : i == 10 ? FINDER : SQUARES, x + cw / 2 - ICON / 2 + 6, from);
+            icon(g, i < 9 ? TOOL_ICONS[tool(i)] : i == 9 ? MAIL : i == 10 ? FINDER : SQUARES, x + cw / 2 - ICON / 2 + 6, from);
             if (i == 9 && notes.size() > 0) {
                 g.setColor(0xe0202c);
                 g.fillArc(x + cw / 2 + 14, from - 1, 13, 13, 0, 360);
@@ -816,27 +684,9 @@ final class Screen extends Canvas implements CommandListener {
         if (popup != null) {
             popup(g, w, foot);
             keys(g, "Show", "", "Back", w, foot);
-        } else if (menu) {
-            menu(g, w, foot);
-            keys(g, "", "Select", "Back", w, foot);
         } else {
             boolean asked = System.currentTimeMillis() - exitAsked < 5000;
-            keys(g, "Options", at < 9 && names[at].length() > 0 ? "Talk" : "Open", asked ? "Exit?" : "Exit", w, foot);
-        }
-    }
-
-    private void menu(Graphics g, int w, int foot) {
-        int line = plain.getHeight() + 8, height = MENU.length * line + 8, top = foot - height - 2;
-        g.setColor(0x7db8ec);
-        g.fillRoundRect(5, top - 1, w - 50, height + 2, 10, 10);
-        g.setColor(0x0d2c66);
-        g.fillRoundRect(6, top, w - 52, height, 10, 10);
-        for (int i = 0; i < MENU.length; i++) {
-            int t = top + 4 + i * line;
-            if (i == menuAt) glow(g, 10, t, w - 60, line);
-            g.setColor(i == menuAt ? DARK : INK);
-            g.setFont(bold);
-            g.drawString(fit(MENU[i], bold, w - 76), 18, t + 4, TOP_LEFT);
+            keys(g, "Messages", "Open", asked ? "Exit?" : "Exit", w, foot);
         }
     }
 
@@ -857,31 +707,6 @@ final class Screen extends Canvas implements CommandListener {
 
     private static final int[] WAVE = {30, 58, 96, 140, 84, 168, 120, 190, 146, 92, 170, 110, 64, 128, 76, 40};
 
-    private void listen(Graphics g, int y, int w, int foot) {
-        y = heading(g, names[key - 1], "" + key, y, w);
-        long since = recordingSince, now = System.currentTimeMillis();
-        int s = since == 0 ? 0 : (int) ((now - since) / 1000);
-        int mid = y + (foot - y) * 2 / 5;
-        for (int i = 0; i < WAVE.length; i++) {
-            // It moves to show that the phone is listening. The Nokia can't tell apps how loud the sound is.
-            int size = since == 0 ? 6 : WAVE[(int) ((i + now / 160) % WAVE.length)] / 2;
-            int x = w / 2 - WAVE.length * 6 + i * 12;
-            for (int k = 0; k < size; k += 4) {
-                int c = k * 160 / size;
-                g.setColor((232 - c << 16) | (246 - c * 6 / 10 << 8) | 255 - c / 8);
-                g.fillRect(x, mid - size / 2 + k, 8, Math.min(4, size - k));
-            }
-        }
-        int t = mid + 54;
-        if (t + 46 + plain.getHeight() > foot) t = foot - 46 - plain.getHeight();
-        clock(g, s, t, w);
-        g.setFont(plain);
-        g.setColor(INK);
-        center(g, since == 0 ? "Get ready" : Phone.RECORD_MS / 1000 - s <= 5 ? "Nearly out of time" : "Listening", t + 46, w);
-        keys(g, "", since == 0 ? "" : "Send", "Cancel", w, foot);
-        repaintSoon(LISTEN);
-    }
-
     private void clock(Graphics g, int s, int y, int w) {
         String t = Gym.clock(s);
         int x = w / 2 - (t.length() * 26 - 12) / 2;
@@ -893,27 +718,6 @@ final class Screen extends Canvas implements CommandListener {
             x += 26 - 2 * cut;
         }
         g.setClip(0, 0, getWidth(), getHeight());
-    }
-
-    private void answer(Graphics g, int y, int w, int foot) {
-        y = heading(g, names[key - 1], "" + key, y, w) + 2;
-        g.setClip(0, y, w, foot - y);
-        int t = y - scroll;
-        if (question.length() > 0) t = bubble(g, question, t, w) + 8;
-        g.setFont(plain);
-        g.setColor(INK);
-        if (stage >= DONE) {
-            t = wrap(g, said, 8, t, w - 16, true);
-            limit(t + scroll, foot);
-        } else {
-            int dots = (int) (System.currentTimeMillis() / 400 % 4);
-            g.drawString((stage == SENDING ? "Sending" : "Thinking") + "....".substring(0, dots), 8, t, TOP_LEFT);
-            repaintSoon(ANSWER);
-        }
-        g.setClip(0, 0, getWidth(), getHeight());
-        bar(g, y, w, foot);
-        keys(g, stage == DONE ? "Read" : "", stage < DONE ? "" : stage == DONE ? "Reply" : "Try again",
-            stage < DONE ? "Cancel" : "Back", w, foot);
     }
 
     private void messages(Graphics g, int y, int w, int foot) {
@@ -1118,6 +922,42 @@ final class Screen extends Canvas implements CommandListener {
         g.setColor(INK);
         g.drawString(fit(what, bold, w - 22), 10, y, TOP_LEFT);
         return y + bold.getHeight() + 4;
+    }
+
+    /** Now and in an hour, on the home screen across keys 5 and 6. */
+    private void planTile(Graphics g, int x, int y, int w, int h, boolean chosen) {
+        if (chosen) {
+            glow(g, x, y, w, h);
+        } else {
+            g.setColor(LINE);
+            g.drawRoundRect(x, y, w - 1, h - 1, 8, 8);
+        }
+        g.setFont(smallBold);
+        g.setColor(chosen ? DARK : INK);
+        g.drawString("5", x + 5, y + 2, TOP_LEFT);
+        g.drawString("6", x + w - 5, y + 2, TOP_RIGHT);
+        String[] p = plan;
+        int line = small.getHeight(), left = x + 18;
+        if (p == null) {
+            int from = y + Math.max(0, (h - ICON - line) / 2);
+            icon(g, TOOL_ICONS[DAY], x + w / 2 - ICON / 2, from);
+            g.setColor(chosen ? DARK : INK);
+            g.setFont(smallBold);
+            g.drawString(TOOL[DAY], x + w / 2, from + ICON, Graphics.HCENTER | Graphics.TOP);
+            return;
+        }
+        int[] all = parts(p, 0);
+        int on = on(p, all, minutesNow());
+        String now = on < 0 ? "Nothing planned" : p[all[on] + 3], then = inAnHour(p);
+        boolean roomy = 4 * line <= h - 2; // Fonts differ between phones.
+        int t = y + (h - (roomy ? 4 : 2) * line) / 2;
+        String[] said = roomy ? new String[] {"Now", now, "In an hour", then} : new String[] {now, "Then: " + then};
+        for (int i = 0; i < said.length; i++, t += line) {
+            boolean label = roomy && i % 2 == 0;
+            g.setFont(label ? small : smallBold);
+            g.setColor(chosen ? DARK : label ? NUMBER : INK);
+            g.drawString(fit(said[i], label ? small : smallBold, w - 22 - (t < y + 2 + line ? 14 : 0)), left, t, TOP_LEFT);
+        }
     }
 
     private void planKey(int k, boolean middle) {
@@ -1377,7 +1217,7 @@ final class Screen extends Canvas implements CommandListener {
             if (!gym.running()) return ticking = false;
         }
         int what = gym.tick(System.currentTimeMillis());
-        boolean quiet = view == CALL || view == TALKING || view == LISTEN;
+        boolean quiet = view == CALL || view == TALKING;
         if (what == Gym.CHANGED && !quiet) phone.alert(700);
         if (what == Gym.SOON && !quiet) phone.beep();
         if (view == GYM) repaint();
@@ -1448,16 +1288,15 @@ final class Screen extends Canvas implements CommandListener {
         y = heading(g, "More", "" + (moreAt + 1), y, w) + 2;
         list(g, new String[][] {{"Weather", weather == null ? noWeather : weather[3] + "\u00b0, " + weather[5], ""},
             {"Calendar", nextEvent(), ""}, {"Gym timer", gymLine(), ""}, {"Camera", "Send a photo to your A17", ""}, {"Day plan", planLine(), ""},
-            {"Settings", "Sound and light", ""},
+            {"Settings", "Light up for messages", ""},
             {"Connection", phone.linked() ? "Linked" : "Not linked", ""}, {"Help", "What the keys do", ""}},
-            new int[] {TOOLS, TOOLS + 1, TOOLS + 2, LENS, TOOLS + 3, GEAR, LINK, FOLDER}, moreAt, y, w, foot);
+            TOOL_ICONS, moreAt, y, w, foot);
         keys(g, "", "Open", "Back", w, foot);
     }
 
     private void settings(Graphics g, int y, int w, int foot) {
-        y = heading(g, "Settings", "" + (settingAt + 1), y, w) + 2;
-        list(g, new String[][] {{"Read answers aloud", readAloud ? "On" : "Off", ""},
-            {"Light up for messages", lightUp ? "On" : "Off", ""}}, null, settingAt, y, w, foot);
+        y = heading(g, "Settings", "", y, w) + 2;
+        list(g, new String[][] {{"Light up for messages", lightUp ? "On" : "Off", ""}}, null, 0, y, w, foot);
         keys(g, "", "Change", "Back", w, foot);
     }
 

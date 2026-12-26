@@ -19,12 +19,6 @@ public final class Session {
         void hangUp();
         void find(boolean ring);
         void voice(String kind, byte[] sound);
-        /** A question for the project on this key, spoken or typed. */
-        void talk(int key, String kind, byte[] sound);
-        void ask(int key, String question);
-        void newTalk(int key);
-        void stopTalk();
-        void readAloud(int key);
         void replyTo(int message, String text);
         void clearMessages();
         /** The Nokia wants fresh weather or calendar. */
@@ -68,19 +62,6 @@ public final class Session {
                     case Wire.FIND: host.find(true); break;
                     case Wire.FIND_STOP: host.find(false); break;
                     case Wire.VOICE: host.voice(w.first(), w.rest()); break;
-                    case Wire.TALK: {
-                        String[] f = Wire.split(w.first(), 2);
-                        host.talk(key(f[0]), f[1], w.rest());
-                        break;
-                    }
-                    case Wire.ASK: {
-                        String[] f = Wire.split(w.text(), 2);
-                        host.ask(key(f[0]), f[1]);
-                        break;
-                    }
-                    case Wire.NEW_TALK: host.newTalk(key(w.text())); break;
-                    case Wire.STOP_TALK: host.stopTalk(); break;
-                    case Wire.READ: host.readAloud(key(w.text())); break;
                     case Wire.REPLY_TO: {
                         String[] f = Wire.split(w.text(), 2);
                         host.replyTo(Wire.number(f[0], -1), f[1]);
@@ -113,12 +94,6 @@ public final class Session {
         }
     }
 
-    private static int key(String s) throws IOException {
-        int k = Wire.number(s, 0);
-        if (k < 1 || k > 9) throw new IOException("There is no key " + s);
-        return k;
-    }
-
     private void heard() { lastHeard = System.nanoTime(); }
 
     public long quietMs() { return (System.nanoTime() - lastHeard) / 1000000; }
@@ -126,8 +101,6 @@ public final class Session {
     public boolean send(int type, String text) { return send(type, Wire.text(text)); }
 
     public boolean message(String who, String what) { return send(Wire.MESSAGE, Wire.pair(who, Wire.text(what))); }
-
-    public boolean sound(String kind, byte[] sound) { return send(Wire.SOUND, Wire.pair(kind, sound)); }
 
     private boolean send(int type, byte[] body) {
         try {

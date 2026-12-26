@@ -14,7 +14,6 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -44,18 +43,14 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout page;
     private TextView state, longest, log;
-    /** What the Nokia opens with keys 1 to 5 while they have no project. */
-    private static final String[] SPARE = {"Weather", "Calendar", "Gym timer", "Camera", "Day plan"};
-    private final Button[] keys = new Button[9];
-    private Button claude, model, town, calendar;
-    private TextView spent, photoText;
+    private Button town, calendar;
+    private TextView photoText;
     private ImageView photo;
     private Bitmap shown;
     private Button allow, access, companion, battery, update, sendApp;
     private Update waiting;
     private boolean looking;
     private volatile boolean ready;
-    private MediaPlayer player;
     private static long lastLook;
 
     @Override protected void onCreate(Bundle b) {
@@ -90,17 +85,6 @@ public class MainActivity extends Activity {
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))));
         sendApp = button("5. Send the Nokia app by Bluetooth", v -> sendNokiaApp());
 
-        heading("Claude");
-        claude = button("Add your Claude key", v -> askClaudeKey());
-        model = button("", v -> chooseModel());
-        spent = text("", 15, SOFT, false);
-
-        heading("Keys 1 to 9");
-        for (int i = 1; i <= 9; i++) {
-            int key = i;
-            keys[i - 1] = button("", v -> editProject(key));
-        }
-
         heading("Messages");
         button("Change the saved replies", v -> editReplies());
         button("Choose which apps reach the Nokia", v -> chooseApps());
@@ -119,7 +103,7 @@ public class MainActivity extends Activity {
         button("Change the weekly timetable", v -> chooseDay());
 
         heading("Nokia camera");
-        photoText = text("Open More, then Camera on the Nokia. Photos appear here and in the gallery.", 15, SOFT, false);
+        photoText = text("Press 4 on the Nokia. Photos appear here and in the gallery.", 15, SOFT, false);
         photo = new ImageView(this);
         photo.setAdjustViewBounds(true);
         photo.setVisibility(View.GONE);
@@ -130,9 +114,6 @@ public class MainActivity extends Activity {
         button("Send a message to the Nokia", v -> with(s -> s.message("Test message", "Hello from the A17")));
         button("Pretend someone is calling", v -> with(LinkService::pretendCall));
         button("End the pretend call", v -> with(LinkService::callEnded));
-        button("Play the last Nokia recording", v -> play());
-        button("Turn the last recording into words", v -> hearAgain());
-        button("Share the last recording", v -> shareRecording());
 
         heading("Results");
         button("Share the results", v -> share());
@@ -159,7 +140,6 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        if (player != null) player.release();
         super.onDestroy();
     }
 
@@ -188,15 +168,6 @@ public class MainActivity extends Activity {
         String place = Weather.town(this);
         town.setText(place.isEmpty() ? "Choose your town" : "Town: " + place);
         done(calendar, Agenda.allowed(this));
-        done(claude, !Setup.claudeKey(this).isEmpty());
-        model.setText("Model: " + Setup.MODEL_NAMES[Setup.model(this)]);
-        spent.setText(String.format(java.util.Locale.UK, "Spent from here so far: about $%.2f", Setup.spent(this)));
-        for (int i = 1; i <= 9; i++) {
-            String name = Setup.name(this, i);
-            keys[i - 1].setText(i + ". " + (!name.isEmpty() ? name : i <= SPARE.length ? SPARE[i - 1] + " (no project)" : "Empty"));
-            keys[i - 1].setTextColor(name.isEmpty() ? SOFT : INKDARK);
-            keys[i - 1].setBackground(panel(name.isEmpty() ? PANEL : PALE));
-        }
         if (shown != Photos.last) {
             shown = Photos.last;
             photo.setImageBitmap(shown);
@@ -289,7 +260,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---- Claude, keys and messages ----
+    // ---- Messages, weather and the day plan ----
 
     private EditText field(LinearLayout to, String label, String value, int type) {
         TextView t = new TextView(this);
@@ -320,53 +291,6 @@ public class MainActivity extends Activity {
                 if (LinkService.live != null) LinkService.live.tellSetup();
                 refresh();
             });
-    }
-
-    private void askClaudeKey() {
-        LinearLayout f = form();
-        // Never shows a key that is already there.
-        EditText e = field(f, "Paste a key from platform.claude.com, under API keys. It stays on this phone.", "",
-            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog.Builder d = dialog("Claude key", f, () -> {
-            String k = e.getText().toString().trim();
-            if (k.isEmpty()) return;
-            if (!k.startsWith("sk-ant-")) toast("Claude keys start with sk-ant-. Please check it");
-            else Setup.claudeKey(this, k);
-        });
-        if (!Setup.claudeKey(this).isEmpty()) d.setNeutralButton("Remove the key", (x, w) -> {
-            Setup.claudeKey(this, "");
-            refresh();
-        });
-        d.show();
-    }
-
-    private void chooseModel() {
-        new AlertDialog.Builder(this).setTitle("Model").setSingleChoiceItems(Setup.MODEL_NAMES, Setup.model(this), (d, n) -> {
-            Setup.model(this, n);
-            d.dismiss();
-            refresh();
-        }).show();
-    }
-
-    private void editProject(int key) {
-        LinearLayout f = form();
-        int words = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
-        EditText name = field(f, "Name on the Nokia", Setup.name(this, key), words);
-        int[] picture = {Setup.picture(this, key)};
-        Button pick = new Button(this);
-        pick.setAllCaps(false);
-        pick.setText("Picture: " + Setup.PICTURES[picture[0]]);
-        pick.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Picture")
-            .setSingleChoiceItems(Setup.PICTURES, picture[0], (d, n) -> {
-                picture[0] = n;
-                pick.setText("Picture: " + Setup.PICTURES[n]);
-                d.dismiss();
-            }).show());
-        f.addView(pick);
-        EditText about = field(f, "What Claude should know about it. You can paste your project's instructions here.",
-            Setup.about(this, key), words | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        dialog("Key " + key, f, () -> Setup.project(this, key, name.getText().toString(), picture[0],
-            about.getText().toString())).show();
     }
 
     private void askTown() {
@@ -555,42 +479,6 @@ public class MainActivity extends Activity {
         LinkService s = LinkService.live;
         if (s == null || !s.isLinked()) toast("Open the app on the Nokia first");
         else what.accept(s);
-    }
-
-    private boolean recorded() {
-        if (Speech.file(this).exists()) return true;
-        toast("No recording yet. Press 1 on the Nokia");
-        return false;
-    }
-
-    private void hearAgain() {
-        LinkService s = LinkService.live;
-        if (s == null) toast("Press button 1 first");
-        else if (recorded()) {
-            toast("Working on it. The words appear on the Nokia");
-            s.hear(null, android.os.SystemClock.elapsedRealtime());
-        }
-    }
-
-    private void shareRecording() {
-        if (!recorded()) return;
-        Intent send = new Intent(Intent.ACTION_SEND).setType("audio/amr")
-            .putExtra(Intent.EXTRA_STREAM, NokiaFile.RECORDING).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        send.setClipData(android.content.ClipData.newRawUri("recording", NokiaFile.RECORDING));
-        open(Intent.createChooser(send, "Share the recording"));
-    }
-
-    private void play() {
-        if (!recorded()) return;
-        if (player != null) player.release();
-        player = new MediaPlayer();
-        try {
-            player.setDataSource(Speech.file(this).getPath());
-            player.prepare();
-            player.start();
-        } catch (IOException e) {
-            toast("The A17 can't play this recording");
-        }
     }
 
     private void share() {

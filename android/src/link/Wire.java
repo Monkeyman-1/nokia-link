@@ -25,12 +25,7 @@ public final class Wire {
     public static final int HANG_UP = 'U';
     public static final int FIND = 'F';
     public static final int FIND_STOP = 'f';
-    public static final int VOICE = 'V';    // from the test versions before 1.0
-    public static final int TALK = 'T';     // fields: project key, sound type. Then the recording
-    public static final int ASK = 'K';      // fields: project key, typed question
-    public static final int NEW_TALK = 'N'; // text: project key
-    public static final int STOP_TALK = 'X';
-    public static final int READ = 'L';     // text: project key. Read the last answer aloud
+    public static final int VOICE = 'V';    // sound type, then a recording to turn into words. Not used by the Nokia app now
     public static final int REPLY_TO = 'W'; // fields: message number, answer
     public static final int CLEAR = 'Z';    // forget all messages
     public static final int REFRESH = 'r';  // text: "weather", "calendar" or "plan"
@@ -45,14 +40,10 @@ public final class Wire {
     public static final int CALL_END = 'c';
     public static final int REPLY = 'R';    // text: what was heard, or how something went
 
-    public static final int CONFIG = 'G';   // fields: name and picture for keys 1 to 9, then the saved replies
+    public static final int CONFIG = 'G';   // fields: 18 empty ones, which held Claude projects before 1.3, then the saved replies
     public static final int STATUS = 'B';   // text: battery in percent
     public static final int NOTE = 'n';     // fields: number, who, app, time, text, can be answered, is new
     public static final int NOTE_GONE = 'g'; // text: number
-    public static final int HEARD = 'h';    // fields: project key, the question
-    public static final int SAID = 's';     // fields: project key, Claude's answer
-    public static final int TROUBLE = 't';  // fields: project key, what went wrong
-    public static final int SOUND = 'S';    // text: sound type, then the sound to play
 
     /** Fields: place, day, time, degrees, sky, words. Then for each day: day, its name, sky, highest, lowest, chance of rain.
      *  Without a place, the second field says why there is no weather. A day is a number such as 20261226. */

@@ -2,9 +2,8 @@
 
 Two small apps that make a Nokia 6303i classic a companion for a Samsung Galaxy A17, over Bluetooth:
 
-- Keys 1 to 9 talk to Claude, each with its own conversation. The A17 turns speech into words and asks Claude
-  with a key that its owner types in. The key and the conversations stay on the A17.
 - Messages from the A17, with typed and saved replies. WhatsApp calls ring on the Nokia.
+- Weather, the A17's calendar, a day plan and a gym timer on the Nokia.
 - Find my A17, and photos from the Nokia's camera sent to the A17.
 
 - `nokia/` is the Nokia app (Java ME). `android/` is the A17 app. `Wire.java` is the same file in both.

@@ -31,7 +31,7 @@ elif [ "$1" = news ]; then
   n key -2; n key -5; sleep 1; n shot w5-event; n key -5; n key -6; sleep 2; n shot w5-copied; n key -6; sleep 1; n shot w5-again; n key -7; n key 35; sleep 1; n shot w6-more; n key -1; sleep 1; n shot w6-more-end; a quit; sleep 3; n shot w7-off; n key -7; n key 49; sleep 1; n shot w8-still-there
 elif [ "$1" = plan ]; then
   sleep 6; n shot p0-home; n key 53; sleep 1; n shot p1-waiting; a news; sleep 1; n shot p2-today; n key -1; n key -1; sleep 1; n shot p3-up; n key -5; sleep 1; n shot p4-open; n key -5; n key -4; sleep 1; n shot p5-tomorrow
-  n key -4; sleep 1; n shot p6-empty; n key -6; n key -3; sleep 1; n shot p7-week-end; n key -7; n key 35; n key -1; n key -1; n key -1; n key -1; sleep 1; n shot p8-more
+  n key -4; sleep 1; n shot p6-empty; n key -6; n key -3; sleep 1; n shot p7-week-end; n key -7; n key 35; n key -1; n key -1; n key -1; n key -1; sleep 1; n shot p8-more; n key -7; n shot q0-tile; n key -2; sleep 1; n shot q1-chosen; n key -4; sleep 1; n shot q2-past; n key -3; n key -5; sleep 1; n shot q3-opened; n key -7; n key 54; sleep 1; n shot q4-key6; n key -7; a setup; sleep 1; n shot q5-projects
 elif [ "$1" = gym ]; then
   sleep 6; n key 51; sleep 1; n shot g0-set-up; n key -2; n key -4; sleep 1; n shot g1-work; n key -2; n key -3; n key -3; n key -3; n key -3; n key -3; n key -3; n key -1; n key -1; n key -3; n key -3; n key -3; n key -5; sleep 2; n shot g2-running
   n key -5; sleep 1; n shot g3-paused; n key -5; sleep 9; n shot g4-rest; n key -7; sleep 1; n shot g5-home; a call; sleep 1; n shot g6-call; a callend; sleep 1; n key -5; sleep 9; n key 51; sleep 1; n shot g7-later; n key -6; sleep 1; n shot g8-reset
@@ -39,12 +39,12 @@ elif [ "$1" = messages ]; then
   sleep 6; a setup; a "note 1|Mum|WhatsApp|09:12|Lunch on Sunday?|1|0"; a "note 2|Gym|Gmail|09:30|Your class moved to 18:00|0|1"; sleep 1; n shot m0-popup; n key -7; sleep 1
   a "note 3|Sam|WhatsApp|09:38|Are you coming tonight? We're meeting at the usual place at eight, and Alex is bringing the board game.|1|1"; sleep 1; n shot m1-popup; n key -5; sleep 1; n shot m2-message
   n key 52; sleep 1; n shot m3-answered; n key -5; n key 42; sleep 1; n shot m4-list; n key -2; sleep 1; n shot m5-second; a "gone 2"; sleep 1; n shot m6-gone; n key 48; sleep 1; n shot m7-empty
-  n key -7; n key -6; sleep 1; n shot m8-options; n key 50; sleep 1; n type Is it late?; sleep 1; n shot m9-trouble; n key -7
+  n key -7; n key -6; sleep 1; n shot m8-from-left-key; n key -7
 else
 sleep 6; a setup; sleep 1; n shot 1-home; a msg; sleep 1; n shot 2-message; n key -5; a call; sleep 1; n shot 3-call; n key -6; sleep 1; n shot 4-answered; n key -5; sleep 1
 a call; sleep 1; a callend; sleep 1; n shot 5-call-ended; n key -5; n key 48; sleep 1; n shot 6-find; n key -5; sleep 1
-n key 57; sleep 1; n shot 7-empty-key; n key -5; n key 52; sleep 3; n shot 7-speak; n key -5; sleep 1; n shot 8-thinking; sleep 2; n shot 8-said; n key -2; n key -2; sleep 1; n shot 8-scrolled; n key -6; sleep 1; n key -7
-a drop; sleep 6; n shot 9-back; sleep 1
+n key 55; sleep 1; n shot 7-settings; n key -5; n key -7; n key 56; sleep 1; n shot 8-connection; n key -5; n key 57; sleep 1; n shot 9-help; n key -5
+a drop; sleep 6; n shot 10-back; sleep 1
 fi
 n quit; a quit; sleep 1
 cat test/out/a17.txt; echo ----; cat test/out/nokia.txt
