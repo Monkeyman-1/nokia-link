@@ -8,8 +8,10 @@ J21=/usr/lib/jvm/java-21-openjdk-amd64/bin
 SDK=lib/android-all-16-robolectric-13921718.jar
 RES=lib/android-all-10-robolectric-5803371.jar
 MIDP=lib/cldcapi11-2.0.4.jar:lib/midpapi20-2.0.4.jar:lib/microemu-jsr-135-2.0.4.jar:lib/jsr82.jar
-V=0.7.0
-CODE=7
+V=0.8.0
+CODE=8
+# Raise this when Shell.java, the manifest or res changes. The A17 then needs a real install instead of a restart.
+SHELL_CODE=1
 # Only raise this when the Nokia app itself changes, because the Nokia has to be updated by hand.
 NOKIA=0.7.0
 # Where the A17 app looks for updates. Empty means it doesn't look.
@@ -40,7 +42,7 @@ cp build/A17LinkTest.jar out/
 
 # A17
 mkdir -p build/assets && cp out/A17LinkTest.jar build/assets/
-printf '%s\n%s\n%s\n' "$V" "$UPDATES" "$NOKIA" > build/assets/build.txt
+printf '%s\n%s\n%s\n%s\n%s\n' "$V" "$UPDATES" "$NOKIA" "$SHELL_CODE" "$CODE" > build/assets/build.txt
 $J21/javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath $SDK:/usr/lib/jvm/java-8-openjdk-amd64/jre/lib/rt.jar -d build/a $(find android/src -name '*.java')
 # Android has no runtime support for Java 8 lambdas, and the usual tool for this (d8) isn't available here.
 $J8/java -Dretrolambda.inputDir=build/a -Dretrolambda.outputDir=build/a7 -Dretrolambda.classpath=build/a:lib/android-52.jar \
@@ -54,7 +56,14 @@ KEYS=${KEYS:-/mnt/project-files/nokia-app/signing}
 apksigner sign --ks "$KEYS/key.jks" --ks-pass "file:$KEYS/password.txt" --out out/A17LinkTest.apk build/aligned.apk
 rm -f out/*.idsig
 apksigner verify -v out/A17LinkTest.apk | head -5
+keytool -exportcert -alias a17 -keystore "$KEYS/key.jks" -storepass:file "$KEYS/password.txt" -file build/cert.der 2>/dev/null
+SUM=$(sha256sum out/A17LinkTest.apk | cut -d' ' -f1)
+# Signed with the app's own key, so the A17 can tell that the notice is genuine. The key only passes through a pipe.
+printf '%s\n%s\nA17LinkTest.apk\n%s\n%s\n' "$CODE" "$V" "$SUM" "$SHELL_CODE" > build/signed.txt
+SIG=$(openssl pkcs12 -in "$KEYS/key.jks" -passin "file:$KEYS/password.txt" -nodes -nocerts 2>/dev/null \
+  | openssl dgst -sha256 -sign /dev/stdin build/signed.txt | base64 | tr -d '\n')
+[ ${#SIG} -gt 300 ] || { echo "Signing the update notice failed"; exit 1; }
 cat > out/update.json <<U
-{"code": $CODE, "name": "$V", "file": "A17LinkTest.apk", "sha256": "$(sha256sum out/A17LinkTest.apk | cut -d' ' -f1)"}
+{"code": $CODE, "name": "$V", "file": "A17LinkTest.apk", "sha256": "$SUM", "shell": $SHELL_CODE, "sig": "$SIG"}
 U
 ls -l out

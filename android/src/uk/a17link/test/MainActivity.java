@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     private Button allow, access, companion, battery, update, sendApp;
     private Update waiting;
     private boolean looking;
+    private volatile boolean ready;
     private MediaPlayer player;
     private static long lastLook;
 
@@ -221,6 +222,10 @@ public class MainActivity extends Activity {
 
     private void checkForUpdate(boolean asked) {
         if (!Update.possible(this) || looking) return;
+        if (ready && asked) {
+            Update.restart(this);
+            return;
+        }
         if (waiting != null && asked && Update.byBrowser(this)) {
             toast("Open the file when it has downloaded");
             open(new Intent(Intent.ACTION_VIEW, Uri.parse(waiting.url)));
@@ -241,7 +246,18 @@ public class MainActivity extends Activity {
                     end[0] = "Finishing the update";
                 } else {
                     waiting = Update.check(getApplicationContext());
-                    end[0] = waiting != null ? (Update.byBrowser(this) ? "Download " + waiting.name + " in the browser"
+                    if (waiting != null && waiting.quiet(this)) {
+                        runOnUiThread(() -> update.setText("Downloading " + waiting.name));
+                        try {
+                            waiting.fetch(getApplicationContext());
+                            ready = true;
+                            Results.log(this, "Downloaded " + waiting.name);
+                        } catch (IOException e) {
+                            // The browser is still a way to get it.
+                            Results.log(this, "Update: " + e.getMessage());
+                        }
+                    }
+                    end[0] = ready ? "Restart to use " + waiting.name : waiting != null ? (Update.byBrowser(this) ? "Download " + waiting.name + " in the browser"
                             : "Update to " + waiting.name)
                         : "Version " + Update.version(this) + " is the newest";
                 }

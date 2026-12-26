@@ -14,6 +14,8 @@ connection test: messages, a pretend call, WhatsApp call keys, speech to text an
 `KEYS` is a folder with `key.jks` and `password.txt`. It is kept outside this repository and must never be
 added to it. The A17 only accepts updates signed with the same key.
 
+Most updates run after a restart, without Android's install screen: `Shell` starts a downloaded version from the app's private folder once `Update` has checked its signature. Raise `SHELL_CODE` in `build.sh` when `Shell`, the manifest or `res` changes, and the A17 asks for a normal install.
+
 To release, raise `V` and `CODE` in `build.sh` (and `NOKIA` if the Nokia app changed), build, run the tests, then copy `A17LinkTest.apk`,
 `A17LinkTest.jar` and `update.json` from `out/` to `download/`.
 

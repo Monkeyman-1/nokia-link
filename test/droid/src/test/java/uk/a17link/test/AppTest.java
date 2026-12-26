@@ -66,14 +66,14 @@ public class AppTest {
     }
     private static final String SUM = "aa".repeat(32);
     @Test public void seesOnlyNewerVersions() throws Exception {
-        String j = "{\"code\": 4, \"name\": \"0.4.0\", \"file\": \"A17LinkTest.apk\", \"sha256\": \"" + SUM + "\"}";
+        String j = "{\"code\": 4, \"name\": \"0.4.0\", \"file\": \"A17LinkTest.apk\", \"sha256\": \"" + SUM + "\", \"shell\": 1, \"sig\": \"x\"}";
         assertEquals("https://x/A17LinkTest.apk", Update.newer(j, "https://x/", 3).url);
         assertNull(Update.newer(j, "https://x/", 4));
         assertNull(Update.newer(j, "https://x/", 5));
     }
     @Test public void refusesOddNotices() {
         for (String j : new String[] {"", "[]", "{\"code\": 4}",
-            "{\"code\": 4, \"name\": \"x\", \"file\": \"../../evil.apk\", \"sha256\": \"" + SUM + "\"}",
+            "{\"code\": 4, \"name\": \"x\", \"file\": \"../../evil.apk\", \"sha256\": \"" + SUM + "\", \"shell\": 1, \"sig\": \"x\"}",
             "{\"code\": 4, \"name\": \"x\", \"file\": \"a.apk\", \"sha256\": \"no\"}"}) {
             assertThrows(j, java.io.IOException.class, () -> Update.newer(j, "https://x/", 3));
         }
@@ -204,5 +204,30 @@ public class AppTest {
             assertEquals(2, parts.size());
         }
         assertEquals(0, Speech.parts(new byte[32000]).size());
+    }
+    private static String read(String f) throws Exception {
+        return new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(f)), "UTF-8");
+    }
+    /** The notice and app file that build.sh just made, checked the way the A17 will. */
+    @Test public void trustsOnlyOurOwnNotices() throws Exception {
+        org.json.JSONObject o = new org.json.JSONObject(read("../../out/update.json"));
+        String signed = read("../../build/signed.txt");
+        byte[] cert = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("../../build/cert.der"));
+        assertTrue(Update.genuine(signed, o.getString("sig"), cert));
+        assertFalse(Update.genuine(signed.replace("A17LinkTest", "Other"), o.getString("sig"), cert));
+        assertFalse(Update.genuine(signed, "", cert));
+        assertEquals(o.getString("sha256"), Update.sum(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("../../out/A17LinkTest.apk"))));
+        java.net.URLClassLoader app = new java.net.URLClassLoader(new java.net.URL[] {new java.io.File("../../out/A17LinkTest.apk").toURI().toURL()}, null);
+        assertEquals(o.getInt("code"), Shell.code(app));
+    }
+    @Test public void picksTheNewestVersionThatWorks() throws Exception {
+        java.io.File d = java.nio.file.Files.createTempDirectory("v").toFile();
+        assertNull(Shell.pick(d, 8));
+        for (int c : new int[] {7, 9, 10}) assertTrue(Shell.file(d, c).createNewFile());
+        for (int i = 0; i < 3; i++) assertEquals("10.apk", Shell.pick(d, 8).getName());
+        assertEquals("9.apk", Shell.pick(d, 8).getName()); // 10 never settled
+        assertTrue(Shell.bad(d, 10).exists());
+        assertFalse(Shell.file(d, 7).exists());
+        assertNull(Shell.pick(d, 9));
     }
 }

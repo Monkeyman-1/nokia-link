@@ -27,7 +27,7 @@ public class NokiaFile extends ContentProvider {
     /** A fresh copy each time, so an updated A17 app never sends an old Nokia app. */
     static File unpack(Context c) throws IOException {
         File f = new File(c.getCacheDir(), NAME);
-        try (InputStream in = c.getAssets().open(NAME); FileOutputStream out = new FileOutputStream(f)) {
+        try (InputStream in = Update.asset(NAME); FileOutputStream out = new FileOutputStream(f)) {
             byte[] b = new byte[8192];
             for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
         }

@@ -21,6 +21,7 @@
     </queries>
 
     <application android:label="A17 Link test" android:icon="@mipmap/icon"
+        android:appComponentFactory="uk.a17link.test.Shell"
         android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
             <intent-filter>
