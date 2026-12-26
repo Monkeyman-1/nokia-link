@@ -81,12 +81,20 @@ public class AppTest {
     @Test public void checksum() {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Update.sum("abc".getBytes()));
     }
-    @Test public void makesQuietSoundLouder() {
-        byte[] quiet = {100, 0, -100, -1};
-        assertEquals(100, Speech.peak(quiet));
-        assertEquals(1200, Speech.peak(Speech.louder(quiet, 100)));
-        byte[] loud = {0, 100, 0, -100};
-        assertArrayEquals(loud, Speech.louder(loud, Speech.peak(loud)));
+    @Test public void makesQuietSpeechLouder() {
+        byte[] quiet = new byte[12800];
+        for (int i = 0; i < 6400; i++) quiet[2 * i] = 100;
+        assertEquals(100, Speech.level(quiet));
+        assertEquals(800, Speech.peak(Speech.louder(quiet, 100)));
+        quiet[1] = 100; // one loud pop must not keep the rest quiet, or wrap round
+        byte[] out = Speech.louder(quiet, Speech.level(quiet));
+        assertEquals(800, Speech.level(out));
+        assertTrue(Speech.peak(out) > 30000 && out[1] > 0);
+    }
+    @Test public void keepsTheFullerAnswer() {
+        assertEquals("a b c", Speech.fuller("a b c", "b c"));
+        assertEquals("b c", Speech.fuller("No words were heard", "b c"));
+        assertEquals("a b", Speech.fuller("a b", "x y"));
     }
 
     /** Recognisers in this test read the recording and report words, after the given number of them failed with error 11. */

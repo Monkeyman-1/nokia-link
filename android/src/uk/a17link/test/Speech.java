@@ -56,32 +56,54 @@ final class Speech {
                 byte[] pcm = decode(file(c).getPath());
                 int peak = peak(pcm);
                 Results.log(c, "Recording: " + pcm.length / (RATE / 5) / 10.0 + " s long, loudest point "
-                    + peak * 100 / 32768 + "%, too loud for " + tooLoud(pcm) + "% of the time");
+                    + peak * 100 / 32768 + "%, too loud for " + tooLoud(pcm) + "% of the time, speech level " + level(pcm)
+                    + ", language " + Locale.getDefault().toLanguageTag());
                 if (peak < 200) {
                     main.post(() -> done.accept("The recording is silent"));
                     return;
                 }
-                byte[] loud = louder(pcm, peak);
+                byte[] loud = louder(pcm, level(pcm));
+                List<int[]> joined = new ArrayList<>();
                 List<byte[]> parts = new ArrayList<>();
                 StringBuilder where = new StringBuilder();
                 for (List<int[]> part : parts(loud)) {
                     parts.add(padded(cut(loud, part)));
+                    joined.addAll(part);
                     where.append(where.length() == 0 ? "" : ", ").append(part.get(0)[0] * 10 / RATE / 10.0)
                         .append(" to ").append(part.get(part.size() - 1)[1] * 10 / RATE / 10.0).append(" s");
                 }
                 Results.log(c, "Speech found at: " + (parts.isEmpty() ? "nowhere, so using all of it" : where));
                 if (parts.isEmpty()) parts.add(padded(loud));
-                main.post(() -> each(parts, 0, "", progress, done));
+                if (parts.size() == 1) {
+                    main.post(() -> each(parts, 0, "", progress, done));
+                    return;
+                }
+                // All of it in one go, with short pauses, keeps the sentence together. Part by part loses
+                // nothing after a pause. Neither always wins, so take the one that heard more.
+                List<byte[]> whole = new ArrayList<>();
+                whole.add(padded(cut(loud, joined)));
+                main.post(() -> each(whole, 0, "", progress, one -> main.postDelayed(() ->
+                    each(parts, 0, "", x -> { }, many -> done.accept(fuller(one, many))), 300)));
             } catch (IOException | RuntimeException e) {
                 main.post(() -> done.accept("The A17 couldn't read the recording: " + e.getMessage()));
             }
         }).start();
     }
 
+    static String fuller(String one, String many) {
+        return words(many) > words(one) ? many : one;
+    }
+
+    private static int words(String s) { return FAILED.contains(s) ? 0 : s.trim().split("\\s+").length; }
+
+    private static final String NOTHING = "No words were heard", NO_EARS = "No speech recognition on this A17",
+        NO_LUCK = "None of the A17's recognisers understood it";
+    private static final List<String> FAILED = java.util.Arrays.asList(NOTHING, NO_EARS, NO_LUCK);
+
     /** Recognisers stop at the first pause, so each part between pauses is recognised by itself. */
     private void each(List<byte[]> parts, int at, String soFar, Consumer<String> progress, Consumer<String> done) {
         if (at >= parts.size()) {
-            done.accept(soFar.isEmpty() ? "No words were heard" : soFar);
+            done.accept(soFar.isEmpty() ? NOTHING : soFar);
             return;
         }
         next(ways(), 0, parts.get(at), progress, (words, trouble) -> {
@@ -104,19 +126,14 @@ final class Speech {
      * joined: pauses in the middle of a part are shortened so that they don't end the listening.
      */
     static List<List<int[]>> parts(byte[] pcm) {
-        int n = pcm.length / 2 / FRAME;
+        double[] level = levels(pcm);
+        int n = level.length;
         List<List<int[]>> parts = new ArrayList<>();
         if (n == 0) return parts;
-        double[] level = new double[n];
-        for (int f = 0; f < n; f++) {
-            double sum = 0;
-            for (int i = f * FRAME; i < (f + 1) * FRAME; i++) sum += (double) sample(pcm, i) * sample(pcm, i);
-            level[f] = Math.sqrt(sum / FRAME);
-        }
         double[] sorted = level.clone();
         java.util.Arrays.sort(sorted);
         double quiet = sorted[n / 10], loud = sorted[n * 19 / 20];
-        double limit = Math.max(loud * 0.05, Math.min(quiet * 2.5, loud * 0.3));
+        double limit = Math.max(loud * 0.05, Math.min(quiet * 2.5, loud * 0.2));
         int margin = SHORT_PAUSE / 2;
         List<int[]> part = null;
         int lastEnd = 0;
@@ -143,6 +160,24 @@ final class Speech {
         return parts;
     }
 
+    /** How loud each frame is. */
+    private static double[] levels(byte[] pcm) {
+        double[] level = new double[pcm.length / 2 / FRAME];
+        for (int f = 0; f < level.length; f++) {
+            double sum = 0;
+            for (int i = f * FRAME; i < (f + 1) * FRAME; i++) sum += (double) sample(pcm, i) * sample(pcm, i);
+            level[f] = Math.sqrt(sum / FRAME);
+        }
+        return level;
+    }
+
+    /** How loud the speech is, leaving out single knocks and pops. */
+    static int level(byte[] pcm) {
+        double[] all = levels(pcm);
+        java.util.Arrays.sort(all);
+        return all.length == 0 ? 0 : (int) all[all.length * 9 / 10];
+    }
+
     private static byte[] cut(byte[] pcm, List<int[]> stretches) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (int[] s : stretches) out.write(pcm, s[0] * 2, (s[1] - s[0]) * 2);
@@ -167,12 +202,17 @@ final class Speech {
         return all == 0 ? 0 : hit * 100 / all;
     }
 
-    /** Quiet recordings are brought up to a normal level, but never more than 12 times. */
-    static byte[] louder(byte[] pcm, int peak) {
-        double by = Math.max(1, Math.min(12, 23000.0 / Math.max(peak, 1)));
+    private static final int GOOD_LEVEL = 5000, KNEE = 20000;
+
+    /** Brings quiet speech up to a normal level, but never more than 8 times. Peaks are rounded off, not cut. */
+    static byte[] louder(byte[] pcm, int level) {
+        double by = Math.max(1, Math.min(8, (double) GOOD_LEVEL / Math.max(level, 1)));
+        if (by == 1) return pcm;
         byte[] out = new byte[pcm.length];
         for (int i = 0; i < pcm.length / 2; i++) {
-            int v = (int) Math.round(sample(pcm, i) * by);
+            double x = sample(pcm, i) * by, size = Math.abs(x);
+            if (size > KNEE) x = Math.signum(x) * (KNEE + (32767 - KNEE) * Math.tanh((size - KNEE) / (32767 - KNEE)));
+            int v = (int) Math.round(x);
             out[2 * i] = (byte) v;
             out[2 * i + 1] = (byte) (v >> 8);
         }
@@ -315,7 +355,7 @@ final class Speech {
 
     private void next(List<Way> ways, int at, byte[] pcm, Consumer<String> progress, BiConsumer<String, String> done) {
         if (at >= ways.size()) {
-            done.accept(null, at == 0 ? "No speech recognition on this A17" : "None of the A17's recognisers understood it");
+            done.accept(null, at == 0 ? NO_EARS : NO_LUCK);
             return;
         }
         Way w = ways.get(at);
@@ -326,7 +366,7 @@ final class Speech {
                 c.getSharedPreferences("speech", 0).edit().putString("best way", w.id()).apply();
                 done.accept(words, "");
             } else if (trouble.startsWith("no words") && w.id().equals(best())) {
-                done.accept(null, "No words were heard"); // It has worked before, so believe it.
+                done.accept(null, NOTHING); // It has worked before, so believe it.
             } else {
                 // A short rest, because a recogniser that has just been closed refuses the next caller.
                 main.postDelayed(() -> next(ways, at + 1, pcm, progress, done), 700);

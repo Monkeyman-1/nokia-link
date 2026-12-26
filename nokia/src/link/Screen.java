@@ -106,7 +106,7 @@ final class Screen extends Canvas {
                 }
                 break;
             case NOTE:
-                if (key == KEY_NUM1) startRecording();
+                if (key == KEY_NUM1 || key == KEY_NUM2) startRecording(key == KEY_NUM2);
                 else show(HOME, "", "");
                 break;
             default:
@@ -117,7 +117,7 @@ final class Screen extends Canvas {
                     else if (now - exitAsked >= 5000) exitAsked = now;
                     repaint();
                 }
-                else if (key == KEY_NUM1 || middle) startRecording();
+                else if (key == KEY_NUM1 || key == KEY_NUM2 || middle) startRecording(key == KEY_NUM2);
                 else if (key == KEY_NUM0) {
                     if (!phone.linked()) break;
                     phone.sendLater(Wire.FIND);
@@ -127,11 +127,11 @@ final class Screen extends Canvas {
         }
     }
 
-    private void startRecording() {
+    private void startRecording(boolean clear) {
         if (!phone.linked()) return;
         recordingSince = 0;
         show(RECORD, "Speech test", "");
-        phone.record();
+        phone.record(clear);
     }
 
     private volatile long exitAsked;
@@ -218,7 +218,8 @@ final class Screen extends Canvas {
         g.drawLine(10, y, w - 10, y);
         g.setColor(INK);
         g.drawString("1  Speech test", 10, y + 8, 20);
-        g.drawString("0  Find my A17", 10, y + 8 + step, 20);
+        g.drawString("2  Speech test, clear sound", 10, y + 8 + step, 20);
+        g.drawString("0  Find my A17", 10, y + 8 + step * 2, 20);
         keys(g, "", at == 0 ? "" : "Speak", exit(), w, h);
     }
 

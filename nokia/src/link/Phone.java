@@ -459,16 +459,20 @@ final class Phone implements Runnable, DiscoveryListener {
 
     void finishRecording() { cutShort = true; }
 
-    void record() {
+    /** Clear means WAV: bigger and slower to send than AMR, but nothing is squeezed out of it. */
+    void record(final boolean clear) {
         cutShort = false;
         new Thread(new Runnable() {
-            public void run() { recordNow(); }
+            public void run() { recordNow(clear ? CLEAR : SMALL); }
         }).start();
     }
 
-    private void recordNow() {
-        String[] ways = {"capture://audio?encoding=amr", "capture://audio?encoding=audio/amr",
-            "capture://audio", "capture://audio?encoding=pcm&rate=8000&bits=16&channels=1"};
+    private static final String[] SMALL = {"capture://audio?encoding=audio/amr", "capture://audio?encoding=amr",
+        "capture://audio", "capture://audio?encoding=pcm&rate=8000&bits=16&channels=1"};
+    private static final String[] CLEAR = {"capture://audio?encoding=audio/wav&rate=16000&bits=16&channels=1",
+        "capture://audio?encoding=audio/wav&rate=8000&bits=16&channels=1", "capture://audio?encoding=audio/wav"};
+
+    private void recordNow(String[] ways) {
         String why = "";
         for (int i = 0; i < ways.length; i++) {
             Player p = null;
