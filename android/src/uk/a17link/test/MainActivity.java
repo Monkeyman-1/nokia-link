@@ -47,7 +47,7 @@ public class MainActivity extends Activity {
     private TextView photoText;
     private ImageView photo;
     private Bitmap shown;
-    private Button allow, access, companion, battery, update, sendApp;
+    private Button allow, access, companion, battery, quiet, update, sendApp;
     private Update waiting;
     private boolean looking;
     private volatile boolean ready;
@@ -87,6 +87,7 @@ public class MainActivity extends Activity {
             Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         battery = button("4. Keep the link awake", v -> open(new Intent(
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))));
+        quiet = button("Hide the permanent notification", v -> hideNote());
         sendApp = button("5. Send the Nokia app by Bluetooth", v -> updateNokia());
 
         heading("Messages");
@@ -172,6 +173,7 @@ public class MainActivity extends Activity {
         done(access, getSystemService(android.app.NotificationManager.class)
             .isNotificationListenerAccessGranted(new ComponentName(this, Calls.class)));
         done(battery, getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
+        done(quiet, LinkService.noteHidden(this));
         String nokia = Results.nokiaVersion(this);
         done(sendApp, nokia.equals(Update.nokiaVersion(this)));
         if (!nokia.isEmpty() && !nokia.equals(Update.nokiaVersion(this))) {
@@ -216,6 +218,15 @@ public class MainActivity extends Activity {
         if (granted(Manifest.permission.BLUETOOTH_CONNECT)) startLink();
         if (code == 3 && LinkService.live != null) LinkService.live.tellNews();
         refresh();
+    }
+
+    /** Only the owner of the phone can switch this off, so this opens the right switch. The link runs on without it. */
+    private void hideNote() {
+        LinkService.noteChannel(this);
+        toast("Turn off the switch at the top. The link keeps working");
+        open(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+            .putExtra(Settings.EXTRA_CHANNEL_ID, LinkService.CHANNEL));
     }
 
     private void startLink() { startForegroundService(new Intent(this, LinkService.class)); }

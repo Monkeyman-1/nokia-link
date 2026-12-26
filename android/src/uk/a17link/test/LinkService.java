@@ -35,7 +35,7 @@ public class LinkService extends Service implements Session.Host {
     static final String STOP = "stop";
     private static final UUID ID = UUID.fromString("a17c0de0-6303-4c1a-9b7e-2010b1ee6303");
     private static final UUID NOKIA_ID = UUID.fromString("a17c0de1-6303-4c1a-9b7e-2010b1ee6303");
-    private static final String CHANNEL = "link";
+    static final String CHANNEL = "link";
     private static final int NOKIA_QUIET_MS = 25000;
 
     /** The running service, or null. Only used inside this app. */
@@ -431,10 +431,18 @@ public class LinkService extends Service implements Session.Host {
 
     // ---- The notification that keeps the link alive ----
 
+    static void noteChannel(Context c) {
+        c.getSystemService(NotificationManager.class).createNotificationChannel(
+            new NotificationChannel(CHANNEL, "Link to the Nokia", NotificationManager.IMPORTANCE_LOW));
+    }
+
+    static boolean noteHidden(Context c) {
+        NotificationChannel n = c.getSystemService(NotificationManager.class).getNotificationChannel(CHANNEL);
+        return n != null && n.getImportance() == NotificationManager.IMPORTANCE_NONE;
+    }
+
     private Notification note() {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Link to the Nokia",
-            NotificationManager.IMPORTANCE_LOW));
+        noteChannel(this);
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("A17 Link")

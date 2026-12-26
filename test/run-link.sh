@@ -22,6 +22,11 @@ if [ "$1" = silent ]; then
   sleep 6; a mute; sleep 34; n shot s2-back; sleep 1
 elif [ "$1" = reverse ]; then
   n shot r0-searching; sleep 14; n shot r1-linked; a msg; sleep 1; n shot r2-message; sleep 1
+elif [ "$1" = drops ]; then
+  # A short drop while reading leaves the screen alone. A long one puts a few words at the top.
+  sleep 6; a setup; a news; a "note 1|Sam|WhatsApp|09:50|Coming?|1|1"; sleep 1; n key -7; n key 54; n key -5; sleep 1; n shot d0-story; a drop; sleep 1; n shot d1-short-drop; sleep 6; n shot d2-back
+  a quit; sleep 1; n key 48; n key 35; n key 48; sleep 1; n shot d3-find; sleep 14; n key 54; n key -5; sleep 1; n shot d4-away; n key 35; sleep 1; n shot d5-home; n key 42; n key -5; n key 49; sleep 1; n shot d6-answer; sleep 4; n shot d7-later
+  n key 35; n key 56; n key 49; sleep 1; n "type call the dentist tomorrow"; sleep 1; n shot d8-reminder
 elif [ "$1" = calls ]; then
   sleep 6; a call; sleep 1; n shot c0-ringing; n key -6; n key -5; sleep 1; a incall; sleep 1; n shot c1-talking; n key -5; sleep 1; n shot c2-hung-up
   a call; sleep 1; n key -6; a incall; sleep 1; n red; sleep 3

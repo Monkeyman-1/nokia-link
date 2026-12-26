@@ -77,6 +77,34 @@ final class Phone implements Runnable, DiscoveryListener {
 
     boolean linked() { return linkedAt != 0; }
 
+    /** A drop shorter than this is not worth mentioning, because the phones find each other again. */
+    private static final int SHORT_DROP = 12000;
+    private volatile long lostAt = System.currentTimeMillis();
+    private volatile boolean linkedYet;
+
+    boolean away() { return !linked() && System.currentTimeMillis() - lostAt > SHORT_DROP; }
+
+    String sinceAway() {
+        if (!linkedYet) return "A17 not linked";
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTime(new java.util.Date(lostAt));
+        int m = c.get(java.util.Calendar.MINUTE);
+        return "A17 away since " + c.get(java.util.Calendar.HOUR_OF_DAY) + (m < 10 ? ":0" : ":") + m;
+    }
+
+    /** What came last of each kind. After a short drop the A17 sends everything again, and most is the same. */
+    private final java.util.Hashtable last = new java.util.Hashtable();
+
+    private boolean same(Wire w) {
+        switch (w.type) {
+            case Wire.CONFIG: case Wire.WEATHER: case Wire.CALENDAR: case Wire.PLAN: case Wire.LISTS: case Wire.NOTES: case Wire.NEWS:
+                String now = w.text();
+                return now.equals(last.put(new Integer(w.type), now));
+            default:
+                return false;
+        }
+    }
+
     // ---- Link ----
 
     private boolean busy;
@@ -169,6 +197,7 @@ final class Phone implements Runnable, DiscoveryListener {
             out = o;
             Wire first = Wire.read(i);
             linkedAt = System.currentTimeMillis();
+            linkedYet = true;
             links++;
             if (address != null) save(ADDRESS, address);
             say("Linked to the A17");
@@ -194,6 +223,7 @@ final class Phone implements Runnable, DiscoveryListener {
 
     private void handle(Wire w) throws IOException {
         lastHeard = System.currentTimeMillis();
+        if (same(w)) return;
         switch (w.type) {
             case Wire.MESSAGE:
                 screen.notice(w.first(), string(w.rest()));
@@ -285,6 +315,7 @@ final class Phone implements Runnable, DiscoveryListener {
         long since = linkedAt;
         linkedAt = 0;
         if (since != 0) {
+            lostAt = System.currentTimeMillis();
             longest = Math.max(longest, System.currentTimeMillis() - since);
             if (running) drops++;
             silence();

@@ -125,7 +125,10 @@ final class Screen extends Canvas implements CommandListener {
         this.display = display;
         setFullScreenMode(true);
         String c = phone.config();
-        if (c != null) config(c);
+        if (c != null) {
+            config(c);
+            view = HOME; // It has been linked before, so what was kept can be read straight away.
+        }
         String w = phone.weather(), e = phone.calendar(), y = phone.gym();
         if (w != null) weather(w);
         if (e != null) calendar(e);
@@ -160,7 +163,18 @@ final class Screen extends Canvas implements CommandListener {
     void linkEnded() {
         if (view == CALL || view == TALKING) text("WhatsApp call", "The link to your A17 ended. If you are still on the call, end it there.");
         if (view == FIND) show(HOME);
-        if (view == LENS || view == TEXT && asking) text("Not linked", "The link to your A17 ended.");
+        if (view == LENS) {
+            show(HOME);
+            hint("Camera stopped");
+        }
+        if (view == TEXT && asking) {
+            show(after);
+            hint(LOST);
+        }
+        if (sending) {
+            sending = false;
+            text("Not sure", "The link dropped before your A17 answered. Check on the A17 before you send it again.");
+        }
         asking = false;
     }
 
@@ -227,7 +241,10 @@ final class Screen extends Canvas implements CommandListener {
         boolean good = f[0].equals("1");
         String[][] all = new String[good ? (f.length - 1) / 2 : 0][];
         for (int i = 0; i < all.length; i++) all[i] = new String[] {f[1 + 2 * i], f[2 + 2 * i]};
-        pageAt = 0;
+        String was = pages != null && pageAt < pages.length ? pages[pageAt][0] : "";
+        int now = 0;
+        for (int i = 0; i < all.length; i++) if (all[i][0].equals(was)) now = i;
+        pageAt = now;
         pages = all;
         if (!good) noPages = f[1];
         repaint();
@@ -310,6 +327,7 @@ final class Screen extends Canvas implements CommandListener {
 
     /** How something went on the A17. */
     void reply(String s) {
+        sending = false;
         if (view == TALKING) {
             text = s;
             repaint();
@@ -522,9 +540,8 @@ final class Screen extends Canvas implements CommandListener {
                 else if (k == RIGHT) show(HOME);
                 else if (middle || number == 1 || number == 2) {
                     if (number > 0) remindAt = number - 1;
-                    if (!linkedOrSay()) break;
-                    if (remindAt == 0) typeReminder("");
-                    else listen(false);
+                    if (remindAt == 0) typeReminder(draft);
+                    else if (linkedOrSay()) listen(false);
                 }
                 repaint();
                 break;
@@ -713,15 +730,24 @@ final class Screen extends Canvas implements CommandListener {
         boolean can = open[5].equals("1");
         if (step != 0) scroll(step);
         else if (k == RIGHT) show(MESSAGES);
-        else if (can && middle) type(open[0], open[1], "");
+        else if (can && middle) type(open[0], open[1], open[0].equals(unsentTo) ? unsent : "");
         else if (can && k == LEFT && linkedOrSay()) listen(true);
         else if (can && number > 0 && number <= saved.length) answerNote(open[0], saved[number - 1]);
     }
 
+    /** An answer that could not go, kept so that it need not be typed again. */
+    private String unsent = "", unsentTo = "";
+
     private void answerNote(String number, String s) {
-        if (!linkedOrSay()) return;
-        phone.sendLater(Wire.REPLY_TO, Wire.fields(new String[] {number, s}));
+        if (!linkedOrSay()) {
+            unsent = s;
+            unsentTo = number;
+            return;
+        }
+        unsent = "";
         text(open == null ? "Message" : open[1], "Sending: " + s);
+        sending = true;
+        phone.sendLater(Wire.REPLY_TO, Wire.fields(new String[] {number, s}));
     }
 
     /** The tools on keys 1 to 9, and then those in More. */
@@ -812,8 +838,27 @@ final class Screen extends Canvas implements CommandListener {
 
     private boolean linkedOrSay() {
         if (phone.linked()) return true;
-        text("Not linked", "Your A17 is off, out of range, or its A17 Link app is stopped.");
+        hint(phone.away() ? "Needs your A17" : LOST);
         return false;
+    }
+
+    private static final String LOST = "Link lost, try again";
+
+    private volatile String hint;
+    private volatile long hintUntil;
+    private volatile boolean sending; // the A17 has not said yet how it went
+
+    /** A few words in the top line, which leave the screen underneath as it is. */
+    private void hint(String s) {
+        hint = s;
+        hintUntil = System.currentTimeMillis() + 4000;
+        repaint();
+        new Thread(new Runnable() {
+            public void run() {
+                try { Thread.sleep(4100); } catch (InterruptedException e) { }
+                repaint();
+            }
+        }).start();
     }
 
     // ---- Typing, with the Nokia's own text screen ----
@@ -843,7 +888,11 @@ final class Screen extends Canvas implements CommandListener {
         if (c != send || s.length() == 0) return;
         if (typingFor != null) {
             answerNote(typingFor, s);
-        } else if (linkedOrSay()) {
+        } else if (!linkedOrSay()) {
+            draft = s;
+            hint("Kept, needs your A17");
+        } else {
+            draft = "";
             answering = false;
             waitForCheck("Your A17 is reading it");
             phone.sendLater(Wire.REMIND, s);
@@ -851,6 +900,8 @@ final class Screen extends Canvas implements CommandListener {
     }
 
     // ---- Reminders. The A17 works out what and when, and this phone checks it with you ----
+
+    private String draft = ""; // a reminder that waits for the A17
 
     private void waitForCheck(String s) {
         text("Reminder", s);
@@ -918,9 +969,10 @@ final class Screen extends Canvas implements CommandListener {
             if (!linkedOrSay()) return;
             Calendar c = Calendar.getInstance();
             c.setTime(new java.util.Date(start));
+            text("Reminder", "Saving it in your A17's calendar");
+            sending = true;
             phone.sendLater(Wire.REMIND_SAVE, Wire.fields(new String[] {what,
                 number(c) + two(c.get(Calendar.HOUR_OF_DAY)) + two(c.get(Calendar.MINUTE))}));
-            text("Reminder", "Saving it in your A17's calendar");
         } else if (a == UP || a == DOWN) {
             shift(a == UP ? 1 : -1, 0);
         } else if (a == Canvas.LEFT || a == Canvas.RIGHT) {
@@ -1050,7 +1102,8 @@ final class Screen extends Canvas implements CommandListener {
 
     /** The line at the very top: link, the A17's battery, and the time. */
     private int status(Graphics g, int w) {
-        boolean on = phone.linked();
+        // A short drop changes nothing here. Only a longer one is worth a few words.
+        boolean on = !phone.away();
         g.setColor(on ? INK : DIM);
         for (int i = 0; i < 4; i++) g.fillRect(8 + i * 4, 14 - i * 3, 3, 3 + i * 3);
         if (on && battery >= 0) {
@@ -1062,7 +1115,16 @@ final class Screen extends Canvas implements CommandListener {
         int m = c.get(Calendar.MINUTE);
         g.setColor(INK);
         g.setFont(smallBold);
-        g.drawString(two(c.get(Calendar.HOUR_OF_DAY)) + ":" + two(m), w - 7, 3, TOP_RIGHT);
+        String clock = two(c.get(Calendar.HOUR_OF_DAY)) + ":" + two(m);
+        g.drawString(clock, w - 7, 3, TOP_RIGHT);
+        String h = System.currentTimeMillis() < hintUntil ? hint : on ? null : phone.sinceAway();
+        if (h != null) {
+            int from = 30, room = w - 7 - smallBold.stringWidth(clock) - 8 - from;
+            g.setColor(0xffd34d);
+            g.fillRoundRect(from, 2, room, smallBold.getHeight() + 1, 6, 6);
+            g.setColor(DARK);
+            g.drawString(fit(h, smallBold, room - 8), from + room / 2, 3, Graphics.HCENTER | Graphics.TOP);
+        }
         return Math.max(18, 3 + smallBold.getHeight());
     }
 
@@ -1092,7 +1154,7 @@ final class Screen extends Canvas implements CommandListener {
     }
 
     private void home(Graphics g, int y, int w, int foot) {
-        y = heading(g, !phone.linked() ? "Not linked" : battery < 0 ? "A17" : "A17 " + battery + "%", Phone.battery() < 0 ? "" : "Nokia " + Phone.battery() + "%", y, w);
+        y = heading(g, phone.away() ? "A17 Link" : battery < 0 ? "A17" : "A17 " + battery + "%", Phone.battery() < 0 ? "" : "Nokia " + Phone.battery() + "%", y, w);
         int cw = (w - 10) / 3, ch = (foot - y) / 4;
         for (int i = 0; i < 12; i++) {
             int x = 5 + i % 3 * cw, t = y + i / 3 * ch;
