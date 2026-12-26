@@ -29,7 +29,10 @@ final class Agenda {
 
     private static String trouble(String why) { return Wire.fields(new String[] {"0", why}); }
 
-    static String forNokia(Context c) {
+    static String forNokia(Context c) { return read(c, MOST, false); }
+
+    /** The fields of Wire.CALENDAR. With "over", also what has already finished today. */
+    static String read(Context c, int most, boolean over) {
         if (!allowed(c)) return trouble("Allow the calendar in the A17 app.");
         long now = System.currentTimeMillis();
         Calendar start = Calendar.getInstance();
@@ -48,12 +51,12 @@ final class Agenda {
             Instances.TITLE, Instances.EVENT_LOCATION, Instances.SELF_ATTENDEE_STATUS},
             Instances.VISIBLE + "=1", null, Instances.BEGIN + " ASC")) {
             if (r == null) return trouble("The A17 has no calendar.");
-            while (r.moveToNext() && f.size() < 3 + MOST * 7) {
+            while (r.moveToNext() && f.size() < 3 + most * 7) {
                 boolean allDay = r.getInt(2) == 1;
                 long from = r.getLong(0), to = r.getLong(1);
                 TimeZone zone = allDay ? TimeZone.getTimeZone("UTC") : TimeZone.getDefault();
                 String day = number(from, zone), last = number(Math.max(from, to - 1), zone);
-                if (last.compareTo(first) < 0 || !allDay && to < now && to > from) continue; // over
+                if (last.compareTo(first) < 0 || !over && !allDay && to < now && to > from) continue; // over
                 if (r.getInt(5) == Attendees.ATTENDEE_STATUS_DECLINED) continue;
                 boolean before = day.compareTo(first) < 0; // began earlier and is still going
                 f.add(before ? first : day);

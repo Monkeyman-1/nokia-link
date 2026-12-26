@@ -29,8 +29,8 @@ final class Diary {
 
     private Diary() { }
 
-    /** Makes the Nokia's calendar match, and says what happened in a few words. The Nokia may ask permission. */
-    static String copy(String[] c, Memory memory) {
+    /** Writes this event, or all of them for -1, and takes out what was cancelled. Says what happened in a few words. */
+    static String copy(String[] c, int which, Memory memory) {
         Vector written = remembered(memory.load()), gone = new Vector(), missing = new Vector();
         int n = (c.length - FIRST) / EACH;
         String now = c[1] + c[2].substring(0, 2) + c[2].substring(3);
@@ -44,12 +44,12 @@ final class Diary {
             else written.removeElementAt(i); // It has been and gone, so it stays in the Nokia's calendar as history.
         }
         for (int j = 0; j < n; j++) {
-            boolean there = false;
+            boolean there = which >= 0 && j != which;
             for (int i = 0; i < written.size() && !there; i++) there = ((String[]) written.elementAt(i))[KEY].equals(key(c, j));
             for (int i = 0; i < j && !there; i++) there = key(c, i).equals(key(c, j)); // The same event in two calendars
             if (!there) missing.addElement(new Integer(j));
         }
-        if (gone.size() == 0 && missing.size() == 0) return "The Nokia's calendar is up to date.";
+        if (gone.size() == 0 && missing.size() == 0) return which < 0 ? "The Nokia's calendar is up to date." : "Already in the Nokia's calendar.";
         int added = 0, removed = 0;
         EventList list = null;
         try {

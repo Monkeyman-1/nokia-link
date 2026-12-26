@@ -18,7 +18,7 @@ import javax.microedition.lcdui.TextField;
 final class Screen extends Canvas implements CommandListener {
     // What is on screen
     private static final int OPENING = 0, HOME = 1, LISTEN = 2, ANSWER = 3, MESSAGES = 4, MESSAGE = 5, CALL = 6,
-        TALKING = 7, FIND = 8, MORE = 9, SETTINGS = 10, TEXT = 11, CAMERA = 12, WEATHER = 13, WEEK = 14, CALENDAR = 15, GYM = 16;
+        TALKING = 7, FIND = 8, MORE = 9, SETTINGS = 10, TEXT = 11, CAMERA = 12, WEATHER = 13, WEEK = 14, CALENDAR = 15, GYM = 16, PLAN = 17;
     // How far a question has got
     private static final int SENDING = 0, THINKING = 1, DONE = 2, FAILED = 3;
 
@@ -32,13 +32,13 @@ final class Screen extends Canvas implements CommandListener {
 
     // Pictures in icons.png
     private static final int ICON = 34, PROJECT_ICONS = 12, MAIL = 12, FINDER = 13, SQUARES = 14, LINK = 15, GEAR = 3, LENS = 11,
-        FOLDER = 10, TOOLS = 16, SKY = 19; // the last two count on into tools.png and sky.png
+        FOLDER = 10, TOOLS = 16, SKY = 20; // the last two count on into tools.png and sky.png
 
     private static final String[] MENU = {"Talk", "Type a question", "New conversation", "Settings", "Help"};
     private static final String HELP = "Press 1 to 9 to talk to that project. Speak, then press the middle button to send."
-        + " Press it again to reply. Keys 1 to 4 without a project open the weather, calendar, gym timer and camera."
+        + " Press it again to reply. Keys 1 to 5 without a project open the weather, calendar, gym timer, camera and day plan."
         + "\n\n* shows messages from your A17.\n0 makes your A17 ring.\n# opens More."
-        + "\n\nIn Calendar, Copy puts the events in the Nokia's own calendar. It never touches what you wrote there yourself."
+        + "\n\nIn Calendar, Copy puts the chosen event in the Nokia's own calendar. To send many at once, use the A17 app. Neither touches what you wrote there yourself."
         + "\n\nThe red key closes this app.";
 
     private final Phone phone;
@@ -112,6 +112,8 @@ final class Screen extends Canvas implements CommandListener {
         String w = phone.weather(), e = phone.calendar(), y = phone.gym();
         if (w != null) weather(w);
         if (e != null) calendar(e);
+        String d = phone.plan();
+        if (d != null) plan(d);
         if (y != null) gym.load(y);
         String s = phone.choices();
         if (s != null && s.length() == 2) {
@@ -172,6 +174,13 @@ final class Screen extends Canvas implements CommandListener {
         if (!good) noCalendar = f[1];
         repaint();
         return true;
+    }
+
+    void plan(String s) {
+        String[] f = Wire.split(s, 2);
+        plan = f[0].equals("1") ? f : null;
+        if (plan == null) noPlan = f[1];
+        repaint();
     }
 
     void battery(int percent) {
@@ -424,7 +433,7 @@ final class Screen extends Canvas implements CommandListener {
             case CALENDAR: {
                 int n = events();
                 if (k == RIGHT) show(HOME);
-                else if (k == LEFT && calendar != null) copyCalendar();
+                else if (k == LEFT && n > 0) copyCalendar();
                 else if (n > 0 && step != 0) eventAt = (eventAt + step + n) % n;
                 else if (n > 0 && middle) {
                     int i = Diary.FIRST + eventAt * Diary.EACH;
@@ -435,6 +444,9 @@ final class Screen extends Canvas implements CommandListener {
                 repaint();
                 break;
             }
+            case PLAN:
+                planKey(k, middle);
+                break;
             case GYM:
                 gymKey(k, middle);
                 break;
@@ -579,8 +591,9 @@ final class Screen extends Canvas implements CommandListener {
         text(open == null ? "Message" : open[1], "Sending: " + s);
     }
 
-    private static final int MORES = 7;
-    private static final String[] TOOL = {"Weather", "Calendar", "Gym timer", "Camera"};
+    private static final int MORES = 8;
+    private static final String[] TOOL = {"Weather", "Calendar", "Gym timer", "Camera", "Day plan"};
+    private static final int[] TOOL_ICONS = {TOOLS, TOOLS + 1, TOOLS + 2, LENS, TOOLS + 3};
 
     private void tool(int n) {
         if (n == 0) {
@@ -590,8 +603,13 @@ final class Screen extends Canvas implements CommandListener {
             openCalendar();
         } else if (n == 2) {
             show(GYM);
-        } else {
+        } else if (n == 3) {
             openCamera();
+        } else {
+            planDay = 0;
+            planAt = -1;
+            show(PLAN);
+            phone.sendLater(Wire.REFRESH, "plan");
         }
     }
 
@@ -599,16 +617,18 @@ final class Screen extends Canvas implements CommandListener {
     private volatile String copied;
     private volatile boolean copying;
 
-    /** Only when asked, because the Nokia can ask permission each time. */
+    /** One at a time, because the Nokia asks permission for each and has no setting to change that. */
     private void copyCalendar() {
         if (copying) return;
         copying = true;
         copied = "Copying to the Nokia's calendar...";
         final String[] c = calendar;
+        final int which = eventAt;
         new Thread(new Runnable() {
             public void run() {
                 try {
-                    copied = phone.copyToDiary(c);
+                    copied = phone.copyToDiary(c, which);
+                    phone.sendLater(Wire.REPORT, "copying an event. " + copied);
                 } finally {
                     copying = false;
                 }
@@ -625,9 +645,9 @@ final class Screen extends Canvas implements CommandListener {
     }
 
     private void more(int pick) {
-        if (pick < 4) tool(pick);
-        else if (pick == 4) show(SETTINGS);
-        else if (pick == 5) text("Connection", connection());
+        if (pick < TOOL.length) tool(pick);
+        else if (pick == 5) show(SETTINGS);
+        else if (pick == 6) text("Connection", connection());
         else text("Help", HELP);
     }
 
@@ -711,6 +731,7 @@ final class Screen extends Canvas implements CommandListener {
             case WEATHER: weather(g, y, w, foot); break;
             case WEEK: week(g, y, w, foot); break;
             case CALENDAR: calendar(g, y, w, foot); break;
+            case PLAN: plan(g, y, w, foot); break;
             case GYM: gym(g, y, w, foot); break;
             case MORE: more(g, y, w, foot); break;
             case SETTINGS: settings(g, y, w, foot); break;
@@ -784,7 +805,7 @@ final class Screen extends Canvas implements CommandListener {
             if (empty) continue;
             int line = small.getHeight();
             int from = t + Math.max(0, (ch - ICON - line) / 2);
-            icon(g, tool ? (i == 3 ? LENS : TOOLS + i) : i < 9 ? pictures[i] : i == 9 ? MAIL : i == 10 ? FINDER : SQUARES, x + cw / 2 - ICON / 2 + 6, from);
+            icon(g, tool ? TOOL_ICONS[i] : i < 9 ? pictures[i] : i == 9 ? MAIL : i == 10 ? FINDER : SQUARES, x + cw / 2 - ICON / 2 + 6, from);
             if (i == 9 && notes.size() > 0) {
                 g.setColor(0xe0202c);
                 g.fillArc(x + cw / 2 + 14, from - 1, 13, 13, 0, 360);
@@ -1004,6 +1025,175 @@ final class Screen extends Canvas implements CommandListener {
 
     private int events() { return calendar == null ? 0 : (calendar.length - Diary.FIRST) / Diary.EACH; }
 
+    // ---- Day plan ----
+
+    private static final int PART = 6; // fields for each part of a day, as in Wire.PLAN
+    private static final String[] WEEKDAYS = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    private volatile String[] plan;
+    private volatile String noPlan = "Waiting for your A17";
+    /** Days from today, and the chosen part of it. Minus one goes to what is on now. */
+    private volatile int planDay, planAt;
+
+    private static Calendar daysOn(int days) {
+        Calendar c = Calendar.getInstance();
+        c.setTime(new java.util.Date(System.currentTimeMillis() + days * 24 * 3600 * 1000L));
+        return c;
+    }
+
+    /** Where the parts of this day are in the plan. */
+    private static int[] parts(String[] p, int days) {
+        if (p == null) return new int[0];
+        String day = "" + number(daysOn(days));
+        int n = 0;
+        for (int i = 1; i + PART <= p.length; i += PART) if (p[i].equals(day)) n++;
+        int[] all = new int[n];
+        n = 0;
+        for (int i = 1; i + PART <= p.length; i += PART) if (p[i].equals(day)) all[n++] = i;
+        return all;
+    }
+
+    private static int minutes(String s) { return Wire.number(s.substring(0, 2), 0) * 60 + Wire.number(s.substring(2), 0); }
+
+    private static int minutesNow() {
+        Calendar c = Calendar.getInstance();
+        return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+    }
+
+    /** Which part is on at this minute of the day. The one that began last wins, so an appointment beats the usual plan. */
+    private static int on(String[] p, int[] parts, int now) {
+        int on = -1;
+        for (int i = 0; i < parts.length; i++) {
+            int at = parts[i];
+            if (p[at + 1].length() < 4 || minutes(p[at + 1]) > now) continue;
+            if (p[at + 2].length() < 4 || minutes(p[at + 2]) > now) on = i;
+        }
+        return on;
+    }
+
+    private static int next(String[] p, int[] parts) {
+        int now = minutesNow();
+        for (int i = 0; i < parts.length; i++) if (p[parts[i] + 1].length() == 4 && minutes(p[parts[i] + 1]) > now) return i;
+        return -1;
+    }
+
+    private static String clock(String s) { return s.length() < 4 ? "" : s.substring(0, 2) + ":" + s.substring(2); }
+
+    private static String lasting(int minutes) {
+        return minutes < 60 ? minutes + " min" : minutes / 60 + " h" + (minutes % 60 == 0 ? "" : " " + minutes % 60 + " min");
+    }
+
+    private String planLine() {
+        String[] p = plan;
+        if (p == null) return noPlan;
+        int[] all = parts(p, 0);
+        int on = on(p, all, minutesNow()), next = next(p, all);
+        return on >= 0 ? "Now: " + p[all[on] + 3] : next >= 0 ? clock(p[all[next] + 1]) + " " + p[all[next] + 3] : "Nothing more today";
+    }
+
+    /** The chosen part, which follows the clock until a key is pressed. */
+    private int planAt(String[] p, int[] all) {
+        if (planAt >= 0) return Math.min(planAt, all.length - 1);
+        if (planDay > 0) return 0;
+        int on = on(p, all, minutesNow()), next = next(p, all);
+        return on >= 0 ? on : next >= 0 ? next : all.length - 1;
+    }
+
+    /** What is on in an hour, which can be tomorrow. */
+    private static String inAnHour(String[] p) {
+        int then = minutesNow() + 60, days = then / (24 * 60);
+        int[] all = parts(p, days);
+        int on = on(p, all, then % (24 * 60));
+        return on < 0 ? "Nothing planned" : p[all[on] + 3];
+    }
+
+    /** One line of the box at the top of today. */
+    private int answer(Graphics g, String when, String what, String note, int y, int w) {
+        g.setFont(small);
+        g.setColor(NUMBER);
+        g.drawString(when, 10, y, TOP_LEFT);
+        g.setColor(SOFT);
+        g.drawString(note, w - 12, y, TOP_RIGHT);
+        y += small.getHeight();
+        g.setFont(bold);
+        g.setColor(INK);
+        g.drawString(fit(what, bold, w - 22), 10, y, TOP_LEFT);
+        return y + bold.getHeight() + 4;
+    }
+
+    private void planKey(int k, boolean middle) {
+        String[] p = plan;
+        int[] all = parts(p, planDay);
+        int a = k < 0 && k != LEFT && k != RIGHT && !middle ? getGameAction(k) : 0;
+        if (k == RIGHT) show(HOME);
+        else if (a == Canvas.LEFT || a == Canvas.RIGHT) {
+            planDay = (planDay + (a == Canvas.LEFT ? 6 : 1)) % 7;
+            planAt = -1;
+        } else if (k == LEFT) {
+            planDay = 0;
+            planAt = -1;
+        } else if (all.length > 0 && (a == UP || a == DOWN)) {
+            planAt = (planAt(p, all) + (a == UP ? all.length - 1 : 1)) % all.length;
+        } else if (all.length > 0 && middle) {
+            int i = all[planAt(p, all)];
+            text(p[i + 1].length() == 0 ? "All day" : clock(p[i + 1]) + (p[i + 2].length() == 0 ? "" : " to " + clock(p[i + 2])),
+                p[i + 3] + (p[i + 4].length() == 0 ? "" : "\n\n" + p[i + 4]) + (p[i + 5].equals("1") ? "\n\nFrom your calendar" : ""));
+            after = PLAN;
+        }
+        repaint();
+    }
+
+    private void plan(Graphics g, int y, int w, int foot) {
+        String[] p = plan;
+        int days = planDay;
+        int[] all = parts(p, days);
+        Calendar c = daysOn(days);
+        y = heading(g, days == 0 ? "Today" : days == 1 ? "Tomorrow" : WEEKDAYS[c.get(Calendar.DAY_OF_WEEK) - 1],
+            c.get(Calendar.DAY_OF_MONTH) + "/" + (c.get(Calendar.MONTH) + 1), y, w) + 2;
+        g.setFont(small);
+        int line = small.getHeight(), last = foot - line - 4;
+        g.setColor(SOFT);
+        g.drawString("Left or right: other days", 8, last + 1, TOP_LEFT);
+        if (all.length == 0) {
+            g.setFont(plain);
+            body(g, p == null ? noPlan : "Nothing planned.", y + 6, w, last);
+            keys(g, days == 0 ? "" : "Today", "", "Back", w, foot);
+            return;
+        }
+        int at = planAt(p, all), on = days == 0 ? on(p, all, minutesNow()) : -1, next = days == 0 ? next(p, all) : -1, now = minutesNow();
+        if (days == 0) {
+            String to = on < 0 ? "" : p[all[on] + 2];
+            y = answer(g, "Now", on < 0 ? "Nothing planned" : p[all[on] + 3], to.length() < 4 ? "" : lasting(minutes(to) - now) + " left", y, w);
+            y = answer(g, "In an hour", inAnHour(p), "", y, w);
+            g.setColor(LINE);
+            g.drawLine(7, y, w - 8, y);
+            y += 4;
+        }
+        int row = bold.getHeight() + line + 6, fits = Math.max(1, (last - y) / row);
+        int first = Math.max(0, Math.min(at - fits / 2, all.length - fits));
+        int x = 20 + bold.stringWidth("00:00");
+        for (int i = first; i < all.length && i < first + fits; i++) {
+            int t = y + (i - first) * row, f = all[i];
+            boolean chosen = i == at;
+            if (chosen) glow(g, 4, t, w - 14, row - 2);
+            String from = p[f + 1], to = p[f + 2];
+            boolean over = days == 0 && i != on && from.length() == 4 && minutes(to.length() == 4 ? to : from) <= now;
+            g.setColor(p[f + 5].equals("1") ? 0x5fc13a : 0x4aa3ff); // green for the calendar, blue for the usual week
+            g.fillRect(x - 6, t + 5, 3, row - 12);
+            g.setFont(bold);
+            g.setColor(chosen ? DARK : over ? DIM : INK);
+            g.drawString(from.length() == 0 ? "All" : clock(from), 10, t + 2, TOP_LEFT);
+            g.drawString(fit(p[f + 3], bold, w - x - 16), x + 2, t + 2, TOP_LEFT);
+            String note = i == on ? "Now"
+                : i == next ? "Next, in " + lasting(minutes(from) - now) : p[f + 4];
+            g.setFont(small);
+            g.setColor(chosen ? DARK : over ? DIM : SOFT);
+            g.drawString(from.length() == 0 ? "day" : clock(to), 10, t + 2 + bold.getHeight(), TOP_LEFT);
+            g.drawString(fit(note, small, w - x - 16), x + 2, t + 2 + bold.getHeight(), TOP_LEFT);
+        }
+        if (all.length > fits) track(g, y, w, last, first, fits, all.length);
+        keys(g, days == 0 ? "" : "Today", "Open", "Back", w, foot);
+    }
+
     private String nextEvent() {
         String[] c = calendar;
         if (c == null) return noCalendar;
@@ -1111,8 +1301,8 @@ final class Screen extends Canvas implements CommandListener {
         y = heading(g, "Calendar", n == 0 ? "" : "" + (Math.min(eventAt, n - 1) + 1), y, w) + 2;
         g.setFont(plain);
         if (n == 0) {
-            body(g, c == null ? noCalendar : "Nothing in the next two weeks." + (copied == null ? "" : "\n\n" + copied), y + 6, w, foot);
-            keys(g, c == null ? "" : "Copy", "", "Back", w, foot);
+            body(g, c == null ? noCalendar : "Nothing in the next two weeks.", y + 6, w, foot);
+            keys(g, "", "", "Back", w, foot);
             return;
         }
         String[][] rows = new String[n][];
@@ -1257,10 +1447,10 @@ final class Screen extends Canvas implements CommandListener {
     private void more(Graphics g, int y, int w, int foot) {
         y = heading(g, "More", "" + (moreAt + 1), y, w) + 2;
         list(g, new String[][] {{"Weather", weather == null ? noWeather : weather[3] + "\u00b0, " + weather[5], ""},
-            {"Calendar", nextEvent(), ""}, {"Gym timer", gymLine(), ""}, {"Camera", "Send a photo to your A17", ""},
+            {"Calendar", nextEvent(), ""}, {"Gym timer", gymLine(), ""}, {"Camera", "Send a photo to your A17", ""}, {"Day plan", planLine(), ""},
             {"Settings", "Sound and light", ""},
             {"Connection", phone.linked() ? "Linked" : "Not linked", ""}, {"Help", "What the keys do", ""}},
-            new int[] {TOOLS, TOOLS + 1, TOOLS + 2, LENS, GEAR, LINK, FOLDER}, moreAt, y, w, foot);
+            new int[] {TOOLS, TOOLS + 1, TOOLS + 2, LENS, TOOLS + 3, GEAR, LINK, FOLDER}, moreAt, y, w, foot);
         keys(g, "", "Open", "Back", w, foot);
     }
 

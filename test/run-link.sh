@@ -29,6 +29,9 @@ elif [ "$1" = camera ]; then
 elif [ "$1" = news ]; then
   sleep 6; n shot w0-home; n key 49; sleep 1; n shot w1-waiting; n key -7; a news; sleep 1; n key 49; sleep 1; n shot w2-weather; n key -6; sleep 1; n shot w3-week; n key -7; n key -5; sleep 1; n shot w4-calendar
   n key -2; n key -5; sleep 1; n shot w5-event; n key -5; n key -6; sleep 2; n shot w5-copied; n key -6; sleep 1; n shot w5-again; n key -7; n key 35; sleep 1; n shot w6-more; n key -1; sleep 1; n shot w6-more-end; a quit; sleep 3; n shot w7-off; n key -7; n key 49; sleep 1; n shot w8-still-there
+elif [ "$1" = plan ]; then
+  sleep 6; n shot p0-home; n key 53; sleep 1; n shot p1-waiting; a news; sleep 1; n shot p2-today; n key -1; n key -1; sleep 1; n shot p3-up; n key -5; sleep 1; n shot p4-open; n key -5; n key -4; sleep 1; n shot p5-tomorrow
+  n key -4; sleep 1; n shot p6-empty; n key -6; n key -3; sleep 1; n shot p7-week-end; n key -7; n key 35; n key -1; n key -1; n key -1; n key -1; sleep 1; n shot p8-more
 elif [ "$1" = gym ]; then
   sleep 6; n key 51; sleep 1; n shot g0-set-up; n key -2; n key -4; sleep 1; n shot g1-work; n key -2; n key -3; n key -3; n key -3; n key -3; n key -3; n key -3; n key -1; n key -1; n key -3; n key -3; n key -3; n key -5; sleep 2; n shot g2-running
   n key -5; sleep 1; n shot g3-paused; n key -5; sleep 9; n shot g4-rest; n key -7; sleep 1; n shot g5-home; a call; sleep 1; n shot g6-call; a callend; sleep 1; n key -5; sleep 9; n key 51; sleep 1; n shot g7-later; n key -6; sleep 1; n shot g8-reset

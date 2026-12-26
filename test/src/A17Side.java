@@ -30,7 +30,11 @@ public class A17Side {
                     c.addAll(java.util.Arrays.asList("1", t, "10:35"));
                     String[][] e = {{"0", "12:30", "Dentist", "High Street 4"}, {"0", "18:00", "Gym", ""}, {"1", "All day", "Mum's birthday", ""}, {"4", "09:00", "Train to London", "Platform 3"}};
                     for (String[] x : e) { java.util.Date y = new java.util.Date(now + Integer.parseInt(x[0]) * day); String b = d.format(y), t0 = x[1].startsWith("All") ? "0000" : x[1].replace(":", ""); c.addAll(java.util.Arrays.asList(b, nm.format(y), x[1], x[2], x[3], b + t0, b + (t0.equals("0000") ? "2359" : t0))); }
-                    s.send(Wire.WEATHER, Wire.fields(w.toArray(new String[0]))); s.send(Wire.CALENDAR, Wire.fields(c.toArray(new String[0])));
+                    s.send(Wire.WEATHER, Wire.fields(w.toArray(new String[0]))); java.util.List<String> p = new java.util.ArrayList<>(java.util.Arrays.asList("1"));
+                    String[][] q = {{"0", "", "", "Bin day", "", "1"}, {"0", "0000", "0700", "Sleep", "", ""}, {"0", "0700", "0900", "Breakfast", "", ""}, {"0", "0900", "1230", "Work on the garden shed", "Home", ""},
+                        {"0", "1230", "1300", "Dentist", "High Street 4", "1"}, {"0", "1300", "1800", "Work", "", ""}, {"0", "1800", "1930", "Gym", "", "1"}, {"0", "2230", "", "Bed", "", ""}, {"1", "1000", "1100", "Shopping", "", ""}};
+                    for (String[] x : q) { x[0] = d.format(new java.util.Date(now + Integer.parseInt(x[0]) * day)); p.addAll(java.util.Arrays.asList(x)); }
+                    s.send(Wire.PLAN, Wire.fields(p.toArray(new String[0]))); s.send(Wire.CALENDAR, Wire.fields(c.toArray(new String[0])));
                 }
                 if (l.startsWith("gone ")) s.send(Wire.NOTE_GONE, l.substring(5));
                 if (l.equals("call")) s.send(Wire.CALL, "Sam");
@@ -77,6 +81,7 @@ public class A17Side {
             public void stopTalk() { log("STOP TALK"); }
             public void readAloud(int k) { log("READ " + k); s.sound("audio/amr", new byte[2000]); }
             public void replyTo(int n, String t) { log("REPLY TO " + n + " " + t); s.send(Wire.REPLY, "Sent to Sam"); }
+            public void report(String s) { log("REPORT " + s); }
             public void refresh(String what) { log("REFRESH " + what); }
             public void clearMessages() { log("CLEAR"); }
             public void photo(boolean l, String how, byte[] b) { log("PHOTO " + (l ? "live " : "") + b.length + " " + how); }

@@ -6,13 +6,14 @@ import javax.microedition.pim.*;
 /** Checks copying into the Nokia's calendar, above all that its owner's own entries are never touched. */
 public class DiaryCheck {
     static String memory;
+    static int which = -1;
     static String copy(String now, String... events) {
         List<String> f = new ArrayList<>(Arrays.asList("1", now.substring(0, 8), now.substring(8, 10) + ":" + now.substring(10)));
         for (String e : events) {
             String[] p = e.split("\\|");
             f.addAll(Arrays.asList(p[0].substring(0, 8), "", "", p[1], p.length > 2 ? p[2] : "", p[0], p[0].substring(0, 8) + "2359"));
         }
-        return Diary.copy(f.toArray(new String[0]), new Diary.Memory() {
+        return Diary.copy(f.toArray(new String[0]), which, new Diary.Memory() {
             public String load() { return memory; }
             public void save(String s) { memory = s; }
         });
@@ -55,6 +56,12 @@ public class DiaryCheck {
         is("1 added. The Nokia didn't allow it.", copy(now, gym, dentist));
         PIM.allowed = 9;
         is("Nokia calendar: 1 added", copy(now, gym, dentist));
+        fresh(); // Only the chosen one.
+        which = 1;
+        is("Nokia calendar: 1 added", copy(now, gym, dentist));
+        is("[202612281230 Dentist]", PIM.saved.toString());
+        is("Already in the Nokia's calendar.", copy(now, gym, dentist));
+        which = -1;
         fresh(); // A full list says nothing about what comes after it.
         copy(now, "202701051000|Later");
         String[] many = new String[20];

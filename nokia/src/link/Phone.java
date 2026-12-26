@@ -223,6 +223,10 @@ final class Phone implements Runnable, DiscoveryListener {
             case Wire.CALENDAR:
                 if (screen.calendar(w.text())) save(CALENDAR, w.text());
                 break;
+            case Wire.PLAN:
+                screen.plan(w.text());
+                save(PLAN, w.text());
+                break;
             case Wire.SOUND:
                 play(w.first(), w.rest());
                 break;
@@ -748,7 +752,7 @@ final class Phone implements Runnable, DiscoveryListener {
     }
 
     private static final String ADDRESS = "a17v2", GOODBYE = "bye", CONFIG = "config", CHOICES = "choices",
-        WEATHER = "weather", CALENDAR = "calendar", GYM = "gym", DIARY = "diary";
+        WEATHER = "weather", CALENDAR = "calendar", GYM = "gym", DIARY = "diary", PLAN = "plan";
 
     String config() { return load(CONFIG); }
 
@@ -756,10 +760,12 @@ final class Phone implements Runnable, DiscoveryListener {
 
     String calendar() { return load(CALENDAR); }
 
-    /** Copies the A17's events into the Nokia's own calendar. Takes a while, and the Nokia may ask permission. */
-    String copyToDiary(String[] events) {
+    String plan() { return load(PLAN); }
+
+    /** Copies one of the A17's events into the Nokia's own calendar. The Nokia asks permission. */
+    String copyToDiary(String[] events, int which) {
         try {
-            return Diary.copy(events, new Diary.Memory() {
+            return Diary.copy(events, which, new Diary.Memory() {
                 public String load() { return Phone.load(DIARY); }
 
                 public void save(String s) { Phone.save(DIARY, s); }

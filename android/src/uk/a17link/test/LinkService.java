@@ -201,9 +201,12 @@ public class LinkService extends Service implements Session.Host {
         newsAt = SystemClock.elapsedRealtime();
         new Thread(() -> {
             quietly(Wire.CALENDAR, Agenda.forNokia(this));
+            quietly(Wire.PLAN, Plan.forNokia(this));
             quietly(Wire.WEATHER, Weather.forNokia(this));
         }, "news").start();
     }
+
+    @Override public void report(String s) { Results.log(this, "Nokia: " + s); }
 
     @Override public void refresh(String what) { tellNews(); }
 

@@ -33,7 +33,8 @@ public final class Wire {
     public static final int READ = 'L';     // text: project key. Read the last answer aloud
     public static final int REPLY_TO = 'W'; // fields: message number, answer
     public static final int CLEAR = 'Z';    // forget all messages
-    public static final int REFRESH = 'r';  // text: "weather" or "calendar"
+    public static final int REFRESH = 'r';  // text: "weather", "calendar" or "plan"
+    public static final int REPORT = 'l';   // text: how something went, for the results on the A17
     public static final int PHOTO = 'O';    // fields: "photo" or "live", how it was taken. Then the picture
 
     // A17 to Nokia
@@ -59,6 +60,10 @@ public final class Wire {
     /** Fields: "1", day, time. Then for each event: day, its name, time, what, where, start, end. Or "0" and why there is no calendar.
      *  Start and end are whole, such as 202612261830, by the A17's clock. */
     public static final int CALENDAR = 'e';
+    /** Fields: "1". Then for each part of a day: day, start, end, what, where, "1" if it is from the calendar.
+     *  Start and end are such as 0930. They are empty for all day, and only end is empty when it isn't known.
+     *  Or "0" and why there is no plan. */
+    public static final int PLAN = 'p';
 
     public static final int MAX = 400000;
 

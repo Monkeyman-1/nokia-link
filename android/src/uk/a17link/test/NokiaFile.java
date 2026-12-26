@@ -22,6 +22,12 @@ public class NokiaFile extends ContentProvider {
     /** The last recording from the Nokia, for sharing. */
     static final Uri RECORDING = Uri.parse("content://uk.a17link.test.file/nokia-recording.amr");
 
+    /** Calendar events, for the Nokia's own calendar. */
+    static final Uri EVENTS = Uri.parse("content://uk.a17link.test.file/events.vcs");
+    static final String EVENTS_TYPE = "text/x-vcalendar";
+
+    static File events(Context c) { return new File(c.getCacheDir(), "events.vcs"); }
+
     @Override public boolean onCreate() { return true; }
 
     /** A fresh copy each time, so an updated A17 app never sends an old Nokia app. */
@@ -35,11 +41,11 @@ public class NokiaFile extends ContentProvider {
     }
 
     private File file(Uri u) {
-        return RECORDING.equals(u) ? Speech.file(getContext()) : new File(getContext().getCacheDir(), NAME);
+        return RECORDING.equals(u) ? Speech.file(getContext()) : EVENTS.equals(u) ? events(getContext()) : new File(getContext().getCacheDir(), NAME);
     }
 
     @Override public ParcelFileDescriptor openFile(Uri u, String mode) throws FileNotFoundException {
-        if (!"r".equals(mode) || !(URI.equals(u) || RECORDING.equals(u))) throw new FileNotFoundException();
+        if (!"r".equals(mode) || !(URI.equals(u) || RECORDING.equals(u) || EVENTS.equals(u))) throw new FileNotFoundException();
         return ParcelFileDescriptor.open(file(u), ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
@@ -55,7 +61,7 @@ public class NokiaFile extends ContentProvider {
         return m;
     }
 
-    @Override public String getType(Uri u) { return RECORDING.equals(u) ? "audio/amr" : TYPE; }
+    @Override public String getType(Uri u) { return RECORDING.equals(u) ? "audio/amr" : EVENTS.equals(u) ? EVENTS_TYPE : TYPE; }
     @Override public Uri insert(Uri u, ContentValues v) { return null; }
     @Override public int delete(Uri u, String w, String[] a) { return 0; }
     @Override public int update(Uri u, ContentValues v, String w, String[] a) { return 0; }

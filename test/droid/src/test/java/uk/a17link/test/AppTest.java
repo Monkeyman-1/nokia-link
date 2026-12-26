@@ -600,4 +600,63 @@ public class AppTest {
         String day = today.plusDays(2).toString().replace("-", "");
         assertEquals(day + " " + day + "0905 " + day + "1005", f[17] + " " + f[22] + " " + f[23]);
     }
+
+    // ---- Day plan ----
+
+    private static String told(String typed) {
+        StringBuilder b = new StringBuilder();
+        for (String[] p : Plan.parts(typed)) b.append(p[0]).append('-').append(p[1]).append(' ').append(p[2]).append('|');
+        return b.toString();
+    }
+    @Test public void readsATimetable() {
+        assertEquals("0700-0900 Breakfast|0900-1230 Work|1800- Gym|", told("9-12.30 Work\n07:00 Breakfast\n\n6pm Gym"));
+        assertEquals("0000-0100 Late|1200-1300 Lunch 2 go|2200-0600 Sleep|", told("12am to 1am Late\n12pm\u20131pm Lunch 2 go\n22:00 - 06:00 Sleep"));
+        assertEquals("", told("Work\n25:00 Never\n9:75 Never\n13pm Never\n10:00"));
+        assertEquals(2, Plan.lines("Work\n\n9 Run\n"));
+    }
+    @Test public void joinsTheTimetableAndTheCalendar() {
+        Application c = RuntimeEnvironment.getApplication();
+        assertTrue(Plan.forNokia(c).contains("Type your timetable"));
+        Shadows.shadowOf(c).grantPermissions(android.Manifest.permission.READ_CALENDAR);
+        Robolectric.setupContentProvider(Events.class, "com.android.calendar");
+        java.time.ZoneId z = java.time.ZoneId.systemDefault();
+        java.time.LocalDate today = java.time.LocalDate.now();
+        long minute = 60000, hour = 60 * minute, midnight = today.atStartOfDay(z).toInstant().toEpochMilli();
+        long utc = today.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
+        Events.rows = new Object[][] {
+            {midnight - hour, midnight, 0, "Until midnight", null, 0},
+            {midnight, midnight + minute, 0, "Early", null, 0},
+            {utc, utc + 24 * hour, 1, "Birthday", null, 0},
+            {midnight + 23 * hour, midnight + 25 * hour, 0, "Party", "Town", 0}};
+        for (int i = 1; i <= 7; i++) Plan.day(c, i, "22:00-06:00 Sleep\n09:00 Work\n17:00 Rest");
+        String[] f = link.Wire.split(Plan.forNokia(c), 1);
+        StringBuilder b = new StringBuilder();
+        String day = today.toString().replace("-", ""), then = today.plusDays(1).toString().replace("-", "");
+        for (int i = 1; i < f.length; i += 6) if (f[i].equals(day)) b.append(f[i + 1] + "-" + f[i + 2] + " " + f[i + 3] + f[i + 5] + "|");
+        assertEquals("- Birthday1|0000-0600 Sleep|0000-0001 Early1|0900-1700 Work|1700-2200 Rest|2200-2400 Sleep|2300-2400 Party1|", b.toString());
+        b.setLength(0);
+        for (int i = 1; i < f.length; i += 6) if (f[i].equals(then)) b.append(f[i + 1] + "-" + f[i + 2] + " " + f[i + 3] + "|");
+        assertTrue(b.toString(), b.toString().startsWith("0000-0600 Sleep|0000-0100 Party|0900"));
+    }
+
+    @Test public void writesEventsForTheNokia() throws Exception {
+        Application c = RuntimeEnvironment.getApplication();
+        String[] gym = {"20261227", "Sun 27 Dec", "18:00", "Gym", "", "202612271800", "202612271930"};
+        String[] party = {"20261228", "Mon 28 Dec", "All day", "Caf\u00e9; a=b", "Town", "202612280000", "202612282359"};
+        String t = EventFile.text(java.util.Arrays.asList(gym, party));
+        assertTrue(t, t.contains("CATEGORIES:MEETING\r\nSUMMARY;ENCODING=QUOTED-PRINTABLE;CHARSET=UTF-8:Gym\r\nDTSTART:20261227T180000\r\nDTEND:20261227T193000\r\nEND:VEVENT"));
+        assertTrue(t, t.replace("=\r\n", "").contains("Caf=C3=A9=3B a=3Db\r\nLOCATION;"));
+        assertEquals(3, t.split("BEGIN:VEVENT").length);
+        gym[3] = "A long name that goes on, and on, and on, and on, and on, until it no longer fits on one line";
+        t = EventFile.text(java.util.Arrays.<String[]>asList(gym));
+        for (String l : t.split("\r\n")) assertTrue(l, l.length() < 77);
+        assertTrue(t.replace("=\r\n", "").contains(gym[3]));
+        assertFalse(EventFile.sent(c, gym));
+        EventFile.sent(c, java.util.Arrays.<String[]>asList(gym), java.util.Arrays.asList(gym, party));
+        assertTrue(EventFile.sent(c, gym));
+        assertFalse(EventFile.sent(c, party));
+        EventFile.write(c, java.util.Arrays.<String[]>asList(party));
+        assertEquals("text/x-vcalendar", new NokiaFile().getType(NokiaFile.EVENTS));
+        assertTrue(NokiaFile.events(c).length() > 100);
+    }
 }

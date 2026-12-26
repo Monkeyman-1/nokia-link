@@ -44,8 +44,8 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout page;
     private TextView state, longest, log;
-    /** What the Nokia opens with keys 1 to 4 while they have no project. */
-    private static final String[] SPARE = {"Weather", "Calendar", "Gym timer", "Camera"};
+    /** What the Nokia opens with keys 1 to 5 while they have no project. */
+    private static final String[] SPARE = {"Weather", "Calendar", "Gym timer", "Camera", "Day plan"};
     private final Button[] keys = new Button[9];
     private Button claude, model, town, calendar;
     private TextView spent, photoText;
@@ -110,8 +110,13 @@ public class MainActivity extends Activity {
         calendar = button("Allow it to read the calendar", v -> {
             if (!Agenda.allowed(this)) requestPermissions(new String[] {Manifest.permission.READ_CALENDAR}, 3);
         });
+        button("Send events to the Nokia's own calendar", v -> chooseEvents());
         TextView credit = text(Weather.CREDIT, 13, SOFT, false);
         credit.setOnClickListener(v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/"))));
+
+        heading("Day plan");
+        text("Your usual week. The Nokia shows it hour by hour, together with your calendar.", 15, SOFT, false);
+        button("Change the weekly timetable", v -> chooseDay());
 
         heading("Nokia camera");
         photoText = text("Open More, then Camera on the Nokia. Photos appear here and in the gallery.", 15, SOFT, false);
@@ -267,11 +272,15 @@ public class MainActivity extends Activity {
             toast("The Nokia app is missing from this app");
             return;
         }
-        Intent send = new Intent(Intent.ACTION_SEND).setType(NokiaFile.TYPE)
-            .putExtra(Intent.EXTRA_STREAM, NokiaFile.URI)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        send.setClipData(android.content.ClipData.newRawUri(NokiaFile.NAME, NokiaFile.URI));
         Results.log(this, "Opened sharing to send the Nokia app");
+        sendFile(NokiaFile.URI, NokiaFile.TYPE);
+    }
+
+    private void sendFile(Uri file, String type) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType(type)
+            .putExtra(Intent.EXTRA_STREAM, file)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(android.content.ClipData.newRawUri(file.getLastPathSegment(), file));
         // Straight to the A17's own Bluetooth screen, which saves a tap where it is allowed.
         try {
             startActivity(new Intent(send).setPackage("com.android.bluetooth"));
@@ -395,6 +404,74 @@ public class MainActivity extends Activity {
                 }).show();
             });
         }).start();
+    }
+
+    private void chooseEvents() {
+        if (!Agenda.allowed(this)) {
+            toast("Allow it to read the calendar first");
+            return;
+        }
+        List<String[]> all = EventFile.next(this);
+        if (all.isEmpty()) {
+            toast("Nothing in your calendar for the next two weeks");
+            return;
+        }
+        String[] names = new String[all.size()];
+        boolean[] on = new boolean[names.length];
+        for (int i = 0; i < names.length; i++) {
+            String[] e = all.get(i);
+            boolean sent = EventFile.sent(this, e);
+            on[i] = !sent;
+            names[i] = e[3] + "\n" + e[1] + ", " + e[2] + (sent ? ", sent before" : "");
+        }
+        new AlertDialog.Builder(this).setTitle("Events to send").setMultiChoiceItems(names, on, (d, i, now) -> on[i] = now)
+            .setNegativeButton("Cancel", null).setPositiveButton("Send", (d, w) -> {
+                List<String[]> chosen = new ArrayList<>();
+                for (int i = 0; i < on.length; i++) if (on[i]) chosen.add(all.get(i));
+                if (chosen.isEmpty()) {
+                    toast("Nothing chosen");
+                    return;
+                }
+                try {
+                    EventFile.write(this, chosen);
+                } catch (IOException e) {
+                    toast("Couldn't write the file");
+                    return;
+                }
+                EventFile.sent(this, chosen, all);
+                Results.log(this, "Opened sharing to send " + chosen.size() + " events");
+                sendFile(NokiaFile.EVENTS, NokiaFile.EVENTS_TYPE);
+            }).show();
+    }
+
+    private void chooseDay() {
+        String[] names = new String[7];
+        for (int i = 0; i < 7; i++) {
+            int n = Plan.parts(Plan.day(this, i + 1)).size();
+            names[i] = Plan.DAYS[i] + (n == 0 ? "" : " (" + n + ")");
+        }
+        new AlertDialog.Builder(this).setTitle("Weekly timetable").setItems(names, (d, n) -> editDay(n + 1))
+            .setNegativeButton("Close", null).show();
+    }
+
+    private void editDay(int day) {
+        LinearLayout f = form();
+        EditText e = field(f, "One on each line, starting with the time. For example:\n07:00 Breakfast\n09:00-12:30 Work\n18:00-19:00 Gym",
+            Plan.day(this, day), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        ScrollView s = new ScrollView(this);
+        s.addView(f);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(Plan.DAYS[day - 1]).setView(s).setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", (d, w) -> saveDays(e.getText().toString(), day, day));
+        if (day <= 5) b.setNeutralButton("Save Mon to Fri", (d, w) -> saveDays(e.getText().toString(), 1, 5));
+        b.show();
+    }
+
+    private void saveDays(String all, int from, int to) {
+        for (int i = from; i <= to; i++) Plan.day(this, i, all);
+        int lost = Plan.lines(all) - Plan.parts(all).size();
+        toast(lost == 0 ? "Saved" : lost + (lost == 1 ? " line has" : " lines have") + " no clear time, so the Nokia won't show " + (lost == 1 ? "it" : "them"));
+        if (LinkService.live != null) LinkService.live.tellNews();
+        chooseDay();
     }
 
     private void editReplies() {
