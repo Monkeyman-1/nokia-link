@@ -389,7 +389,7 @@ public class LinkService extends Service implements Session.Host {
     @Override public void nokiaBattery(int percent) {
         nokiaBattery = percent;
         if (percent > NOT_LOW) toldLow = false;
-        if (percent < 0 || percent > LOW || toldLow) return;
+        if (percent < 0 || percent > LOW || toldLow || !Setup.lowAlert(this)) return;
         toldLow = true;
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("battery", "Nokia's battery is low", NotificationManager.IMPORTANCE_DEFAULT));

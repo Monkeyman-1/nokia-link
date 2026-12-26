@@ -16,6 +16,17 @@ final class Setup {
 
     static void replies(Context c, String all) { prefs(c).edit().putString("replies", all.trim()).apply(); }
 
+    /** How many of them the Nokia has a key for. */
+    static int count(Context c) {
+        int n = 0;
+        for (String r : replies(c).split("\n")) if (!r.trim().isEmpty()) n++;
+        return Math.min(9, n);
+    }
+
+    static boolean lowAlert(Context c) { return c.getSharedPreferences("nokia", 0).getBoolean("low", true); }
+
+    static void lowAlert(Context c, boolean on) { c.getSharedPreferences("nokia", 0).edit().putBoolean("low", on).apply(); }
+
     /** Removes what versions before 1.3 kept for talking to Claude: its key, the projects and the conversations. */
     static void forgetClaude(Context c) {
         SharedPreferences.Editor e = prefs(c).edit();

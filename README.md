@@ -8,6 +8,7 @@ Two small apps that make a Nokia 6303i classic a companion for a Samsung Galaxy 
 - Each phone can find the other. Photos from the Nokia go to the A17, and the Nokia can show the A17's camera and take its photo.
 
 - `nokia/` is the Nokia app (Java ME). `android/` is the A17 app. `Wire.java` is the same file in both.
+- The A17 app has a home screen with a page for each tool. Its pictures are in `android/assets/ui`, not in `res`, so that they can change without a normal install.
 - `download/` holds the newest built apps. The A17 app looks at `download/update.json` for updates.
 
 ## Building

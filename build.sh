@@ -8,8 +8,8 @@ J21=/usr/lib/jvm/java-21-openjdk-amd64/bin
 SDK=lib/android-all-16-robolectric-13921718.jar
 RES=lib/android-all-10-robolectric-5803371.jar
 MIDP=lib/cldcapi11-2.0.4.jar:lib/midpapi20-2.0.4.jar:lib/microemu-jsr-135-2.0.4.jar:lib/jsr82.jar
-V=1.5.1
-CODE=16
+V=1.6.0
+CODE=17
 # Raise this when Shell.java, the manifest or res changes. The A17 then needs a real install instead of a restart.
 SHELL_CODE=3
 # Only raise this when the Nokia app itself changes, because the Nokia has to be updated by hand.
@@ -44,7 +44,7 @@ cp build/A17LinkTest.jar out/
 { grep -v '^$' build/m.txt; echo "MIDlet-Jar-URL: A17LinkTest.jar"; echo "MIDlet-Jar-Size: $(stat -c%s out/A17LinkTest.jar)"; } > out/A17LinkTest.jad
 
 # A17
-mkdir -p build/assets && cp out/A17LinkTest.jar build/assets/
+mkdir -p build/assets && cp -r android/assets/. out/A17LinkTest.jar build/assets/
 printf '%s\n%s\n%s\n%s\n%s\n' "$V" "$UPDATES" "$NOKIA" "$SHELL_CODE" "$CODE" > build/assets/build.txt
 $J21/javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath $SDK:/usr/lib/jvm/java-8-openjdk-amd64/jre/lib/rt.jar -d build/a $(find android/src -name '*.java')
 # Android has no runtime support for Java 8 lambdas, and the usual tool for this (d8) isn't available here.

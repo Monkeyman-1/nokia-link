@@ -15,21 +15,123 @@ import org.robolectric.annotation.*;
 @Config(sdk = 36, manifest = Config.NONE)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class AppTest {
-    @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") public void pageDraws() throws Exception {
-        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
-        View v = a.getWindow().getDecorView();
-        View page = ((ViewGroup) ((ViewGroup) a.findViewById(android.R.id.content)).getChildAt(0)).getChildAt(0);
-        page.measure(View.MeasureSpec.makeMeasureSpec(768, View.MeasureSpec.EXACTLY), 0);
-        page.layout(0, 0, 768, page.getMeasuredHeight());
-        Bitmap b = Bitmap.createBitmap(768, page.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(b); c.drawColor(0xff020b24); page.draw(c);
-        try (java.io.FileOutputStream f = new java.io.FileOutputStream("/tmp/a17.png")) { b.compress(Bitmap.CompressFormat.PNG, 100, f); }
-        // Every button can be pressed without crashing, before anything is set up.
-        press((ViewGroup) page);
+    private static ViewGroup page(MainActivity a) {
+        return (ViewGroup) ((ViewGroup) ((ViewGroup) a.findViewById(android.R.id.content)).getChildAt(0)).getChildAt(0);
     }
-    private void press(ViewGroup g) {
-        for (int i = 0; i < g.getChildCount(); i++) if (g.getChildAt(i) instanceof android.widget.Button b
-            && !b.getText().toString().startsWith("Stop")) { System.out.println("press " + b.getText()); b.performClick(); }
+    private static View tagged(View v, String tag) {
+        if (tag.equals(v.getTag()) || tag.contentEquals(v.getContentDescription() == null ? "" : v.getContentDescription())) return v;
+        if (v instanceof ViewGroup g) for (int i = 0; i < g.getChildCount(); i++) { View f = tagged(g.getChildAt(i), tag); if (f != null) return f; }
+        return null;
+    }
+    private static String words(View v) {
+        if (v.getVisibility() != View.VISIBLE) return "";
+        if (v instanceof android.widget.TextView t) return t.getText() + "|";
+        String s = "";
+        if (v instanceof ViewGroup g) for (int i = 0; i < g.getChildCount(); i++) s += words(g.getChildAt(i));
+        return s;
+    }
+    private static void set(Object o, String field, Object to) throws Exception {
+        java.lang.reflect.Field f = o.getClass().getDeclaredField(field); f.setAccessible(true); f.set(o, to);
+    }
+    private static void settle() {
+        for (int i = 0; i < 12; i++) { try { Thread.sleep(40); } catch (InterruptedException e) { } Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); }
+    }
+    private static void draw(MainActivity a, String name) throws Exception {
+        View scroll = (View) page(a).getParent();
+        page(a).measure(View.MeasureSpec.makeMeasureSpec(768, View.MeasureSpec.EXACTLY), 0);
+        int h = Math.max(1664, page(a).getMeasuredHeight());
+        scroll.measure(View.MeasureSpec.makeMeasureSpec(768, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+        scroll.layout(0, 0, 768, h);
+        Bitmap b = Bitmap.createBitmap(768, h, Bitmap.Config.ARGB_8888);
+        scroll.draw(new Canvas(b));
+        new java.io.File("/tmp/a17").mkdirs();
+        try (java.io.FileOutputStream f = new java.io.FileOutputStream("/tmp/a17/" + name + ".png")) { b.compress(Bitmap.CompressFormat.PNG, 100, f); }
+    }
+    private static final String[] TOOLS = {"Weather", "Day plan", "Calendar", "Checklists", "Notes", "News", "Messages", "Photos", "Reminder"};
+
+    @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") public void pagesDraw() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        draw(Robolectric.buildActivity(MainActivity.class).setup().get(), "00-new");
+        Pages.put(c, Pages.LISTS, -1, "Shopping", "Milk\nBread\nEggs"); Pages.put(c, Pages.LISTS, -1, "Gym bag", "Towel");
+        Pages.put(c, Pages.NOTES, -1, "Wi-Fi at the cafe", "Ask at the counter\nIt changes every week");
+        for (int d = 1; d <= 7; d++) Plan.day(c, d, "00:00 Sleep\n07:00 Breakfast\n09:00-17:00 Work\n18:00-19:00 Gym\n23:00 Sleep");
+        java.util.List<String> w = new java.util.ArrayList<>(java.util.Arrays.asList("York", "20261226", "10:35", "8", "2", "Some cloud, rain from 14:00"));
+        for (int i = 0; i < 6; i++) w.addAll(java.util.Arrays.asList("2026122" + i, "Sun " + (27 + i) + " Dec", "" + i, "9", "1", "" + i * 15));
+        c.getSharedPreferences("weather", 0).edit().putString("town", "York").putString("last", link.Wire.fields(w.toArray(new String[0]))).putLong("at", System.currentTimeMillis()).commit();
+        Notes.on(c, "com.whatsapp", true); Notes.on(c, "com.google.android.gm", false);
+        Bitmap k = Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888); k.eraseColor(0xff6a9a55);
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        settle();
+        String home = words(page(a));
+        for (String s : new String[] {"8\u00b0, York", "2 lists", "1 note", "1 topic", "6 replies", "Add one", "Now|", "Finish setting up"}) assertTrue(s + " in " + home, home.contains(s));
+        draw(a, "01-home");
+        LinkService link = Robolectric.buildService(LinkService.class).get();
+        set(link, "linkedAt", 1L); set(link, "nokiaBattery", 64); LinkService.live = link;
+        for (int i = 0; i < 4; i++) { Bitmap one = k.copy(k.getConfig(), true); one.eraseColor(new int[] {0xff6a9a55, 0xfff3b267, 0xff5b6f8c, 0xff9a5578}[i]);
+            a.photos.add(new Photos.Kept(android.net.Uri.parse("content://media/" + i), "Nokia " + i, one)); }
+        a.show(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); draw(a, "01-linked");
+        assertTrue(words(page(a)), words(page(a)).contains("64%|Linked|Find my Nokia|") && words(page(a)).contains("4 photos") && words(page(a)).contains("Latest from the Nokia"));
+        tagged(page(a), "Photos").performClick(); draw(a, "13-photos"); tagged(page(a), "Back").performClick();
+        LinkService.live = null;
+        int n = 2;
+        for (String t : TOOLS) {
+            tagged(page(a), t).performClick(); settle();
+            assertTrue(t, words(page(a)).startsWith("\u2039|" + t));
+            draw(a, "0" + n++ + "-" + t);
+            tagged(page(a), "Back").performClick();
+            assertTrue(words(page(a)).startsWith("A17 Link"));
+        }
+        tagged(page(a), "Settings").performClick(); settle(); draw(a, "11-settings");
+        for (String t : new String[] {"What it may use", "Tests", "Results"}) {
+            tagged(page(a), t).performClick(); settle(); draw(a, "12-" + t);
+            a.onBackPressed();
+            assertTrue(words(page(a)).contains("Settings"));
+        }
+        a.onBackPressed();
+        assertTrue(words(page(a)).startsWith("A17 Link"));
+    }
+
+    /** Everything can be pressed without crashing, before anything is set up. */
+    @Test public void nothingCrashesWhenPressed() {
+        java.util.List<String> all = new java.util.ArrayList<>(java.util.Arrays.asList(TOOLS));
+        all.addAll(java.util.Arrays.asList("Settings", "What it may use", "Tests", "Results"));
+        for (String t : all) {
+            int count = 1;
+            for (int i = 0; i < count; i++) {
+                MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+                if (t.startsWith("What") || t.startsWith("Test") || t.startsWith("Result")) tagged(page(a), "Settings").performClick();
+                tagged(page(a), t).performClick();
+                java.util.List<View> can = new java.util.ArrayList<>();
+                pressable(page(a), can);
+                count = can.size();
+                if (!words(can.get(i)).startsWith("Stop")) can.get(i).performClick();
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                a.finish();
+            }
+        }
+    }
+    private static void pressable(View v, java.util.List<View> to) {
+        if (v.hasOnClickListeners() || v instanceof android.widget.Switch) to.add(v);
+        if (v instanceof ViewGroup g) for (int i = 0; i < g.getChildCount(); i++) pressable(g.getChildAt(i), to);
+    }
+
+    @Test public void saysNowAndInAnHour() {
+        String[] p = {"1", "20261226", "0900", "1230", "Work", "", "", "20261226", "1230", "1300", "Dentist", "High Street 4", "1", "20261226", "2200", "2400", "Read", "", "",
+            "20261227", "0000", "0700", "Sleep", "", "", "20261226", "", "", "Birthday", "", "1"};
+        assertEquals("Work until 12:30", today(p, 11, 45, 0)); assertEquals("Dentist 12:30, High Street 4", today(p, 11, 45, 60));
+        assertEquals("Free until 22:00", today(p, 15, 0, 0)); assertEquals("Read until midnight", today(p, 23, 30, 0)); assertEquals("Sleep 00:00", today(p, 23, 30, 60));
+        assertEquals("Free Press to plan", today(new String[] {"0", "why"}, 9, 0, 0));
+    }
+    private static String today(String[] p, int h, int m, int on) {
+        java.util.Calendar c = java.util.Calendar.getInstance(); c.clear(); c.set(2026, 11, 26, h, m);
+        return String.join(" ", Today.at(p, c, on));
+    }
+
+    @Test public void savesAReminderFromThePage() {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        tagged(page(a), "Reminder").performClick();
+        ((android.widget.EditText) tagged(page(a), "What and when")).setText("Dentist tomorrow at 3pm");
+        assertTrue(words(page(a)), words(page(a)).contains("Dentist\n") && words(page(a)).contains("15:00"));
     }
     private PendingIntent pi(String s) { return PendingIntent.getBroadcast(RuntimeEnvironment.getApplication(), s.hashCode(), new Intent(s), PendingIntent.FLAG_IMMUTABLE); }
 
@@ -38,9 +140,8 @@ public class AppTest {
         Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT);
         Results.nokiaVersion(c, "1.0");
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
-        ViewGroup page = (ViewGroup) ((ViewGroup) ((ViewGroup) a.findViewById(android.R.id.content)).getChildAt(0)).getChildAt(0);
-        for (int i = 0; i < page.getChildCount(); i++) if (page.getChildAt(i) instanceof android.widget.Button b
-            && b.getText().toString().startsWith("5.")) b.performClick();
+        tagged(page(a), "Settings").performClick();
+        tagged(page(a), "Update the app on the Nokia").performClick();
         AlertDialog d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         assertEquals("Replace it", d.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
         d.getButton(AlertDialog.BUTTON_POSITIVE).performClick();

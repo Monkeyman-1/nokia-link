@@ -11,19 +11,18 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -33,114 +32,61 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import link.Wire;
 
-/** One page: set everything up, see how the link is doing, run the tests. */
+/** The app's screens: a home screen, a page for each tool, and the settings. */
 public class MainActivity extends Activity {
-    private static final int DARK = 0xff020b24, PANEL = 0xff0d2350, INK = 0xffffffff,
-        SOFT = 0xffc3dcf7, PALE = 0xffbfe0fb, INKDARK = 0xff04142f;
+    private static final String HOME = "A17 Link", SETTINGS = "Settings", ALLOW = "What it may use", TESTS = "Tests", RESULTS = "Results",
+        WEATHER = "Weather", PLAN = "Day plan", CALENDAR = "Calendar", LISTS = "Checklists", NOTES = "Notes", NEWS = "News",
+        MESSAGES = "Messages", PHOTOS = "Photos", REMINDER = "Reminder";
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService reader = Executors.newSingleThreadExecutor();
+    /** The open pages, the one on screen last. */
+    private final ArrayList<String> pages = new ArrayList<>();
+    /** Keep the page on screen up to date. */
+    private final List<Runnable> live = new ArrayList<>();
+    private android.window.OnBackInvokedCallback back;
+    private Look look;
     private LinearLayout page;
-    private TextView state, longest, log;
-    private Button town, calendar, camera, ringer;
-    private TextView photoText;
-    private ImageView photo;
-    private Bitmap shown;
-    private Button allow, access, companion, battery, quiet, update, sendApp;
+
+    // What the pages show, read away from the main thread
+    private String[] weather = {"", ""}, agenda = {"0", "", ""}, plan = {"0", ""};
+    List<Photos.Kept> photos = new ArrayList<>();
+    private long read;
+    private String typed = "";
+
     private Update waiting;
     private boolean looking;
     private volatile boolean ready;
+    private String updateSays = "Check for an update";
     private static long lastLook;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(DARK);
-        scroll.setFillViewport(true);
-        page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(page);
-        scroll.setOnApplyWindowInsetsListener((v, in) -> {
-            android.graphics.Insets i = in.getInsets(android.view.WindowInsets.Type.systemBars()
-                | android.view.WindowInsets.Type.displayCutout());
-            page.setPadding(dp(16) + i.left, dp(16) + i.top, dp(16) + i.right, dp(24) + i.bottom);
-            return in;
-        });
-        page.setPadding(dp(16), dp(16), dp(16), dp(24));
+        look = new Look(this);
+        String[] open = b == null ? null : b.getStringArray("pages");
+        if (open == null) pages.add(HOME);
+        else pages.addAll(Arrays.asList(open));
+        if (b != null) typed = b.getString("typed", "");
+        show();
+    }
 
-        text("A17 Link", 26, INK, true);
-        state = text("", 18, SOFT, false);
-        longest = text("", 16, SOFT, false);
-
-        ringer = button("Find my Nokia", v -> with(s -> {
-            s.ringNokia(!s.nokiaRings());
-            refresh();
-        }));
-        update = button("Check for an update", v -> checkForUpdate(true));
-        update.setVisibility(Update.possible(this) ? View.VISIBLE : View.GONE);
-
-        heading("Set up");
-        allow = button("1. Allow Bluetooth, sound and notifications", v -> askPermissions());
-        companion = button("2. Choose the Nokia", v -> chooseNokia());
-        access = button("3. Allow it to see messages and calls", v -> open(new Intent(
-            Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
-        battery = button("4. Keep the link awake", v -> open(new Intent(
-            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))));
-        quiet = button("Hide the permanent notification", v -> hideNote());
-        sendApp = button("5. Send the Nokia app by Bluetooth", v -> updateNokia());
-
-        heading("Messages");
-        button("Change the saved replies", v -> editReplies());
-        button("Choose which apps reach the Nokia", v -> chooseApps());
-
-        heading("Weather and calendar");
-        town = button("", v -> askTown());
-        calendar = button("Allow it to read the calendar and add reminders", v -> requestPermissions(
-            new String[] {Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR}, 3));
-        button("Send events to the Nokia's own calendar", v -> chooseEvents());
-        TextView credit = text(Weather.CREDIT, 13, SOFT, false);
-        credit.setOnClickListener(v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/"))));
-
-        heading("Day plan");
-        text("Your usual week. The Nokia shows it hour by hour, together with your calendar.", 15, SOFT, false);
-        button("Change the weekly timetable", v -> chooseDay());
-
-        heading("News, notes and checklists");
-        text("They stay on the Nokia, so you can read them there without this phone.", 15, SOFT, false);
-        button("Choose the news", v -> chooseNews());
-        button("Notes", v -> choosePage(Pages.NOTES));
-        button("Checklists", v -> choosePage(Pages.LISTS));
-
-        heading("Cameras");
-        camera = button("Let the Nokia use this camera", v -> requestPermissions(new String[] {Manifest.permission.CAMERA}, 4));
-        photoText = text("Press 4 on the Nokia. Its own photos appear here and in the gallery.", 15, SOFT, false);
-        photo = new ImageView(this);
-        photo.setAdjustViewBounds(true);
-        photo.setVisibility(View.GONE);
-        photo.setContentDescription("The last picture from the Nokia");
-        page.addView(photo, room(8));
-
-        heading("Tests");
-        button("Send a message to the Nokia", v -> with(s -> s.message("Test message", "Hello from the A17")));
-        button("Pretend someone is calling", v -> with(LinkService::pretendCall));
-        button("End the pretend call", v -> with(LinkService::callEnded));
-
-        heading("Results");
-        button("Share the results", v -> share());
-        button("Clear the results", v -> {
-            Results.clear(this);
-            refresh();
-        });
-        button("Stop the link", v -> stopService(new Intent(this, LinkService.class)));
-        log = text("", 14, SOFT, false);
-        log.setTextIsSelectable(true);
-        setContentView(scroll);
+    @Override protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        b.putStringArray("pages", pages.toArray(new String[0]));
+        b.putString("typed", typed);
     }
 
     @Override protected void onResume() {
         super.onResume();
         if (granted(Manifest.permission.BLUETOOTH_CONNECT)) startLink();
+        read = 0;
         tick();
         if (System.currentTimeMillis() - lastLook > 60 * 60 * 1000) checkForUpdate(false);
     }
@@ -151,47 +97,527 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        reader.shutdown();
         super.onDestroy();
     }
 
     private void tick() {
         refresh();
-        main.postDelayed(this::tick, shown == null ? 1000 : 300);
+        if (SystemClock.elapsedRealtime() - read > 60000 || read == 0) read();
+        main.postDelayed(this::tick, on(PHOTOS) && Photos.watching() ? 300 : 1000);
     }
 
-    private void refresh() {
-        LinkService s = LinkService.live;
-        int charge = s == null ? -1 : s.nokiaBattery();
-        ringer.setText(s != null && s.nokiaRings() ? "Stop the ringing" : "Find my Nokia");
-        state.setText(s != null ? s.state() + (charge < 0 ? "" : "\nNokia's battery: " + charge + "%")
-            : granted(Manifest.permission.BLUETOOTH_CONNECT) ? "The link is stopped" : "Press button 1 to start");
-        long now = s == null ? 0 : s.linkedMs();
-        longest.setText("Longest link: " + Results.time(Math.max(now, Results.longest(this)))
-            + "\nTimes it ended: " + Results.ended(this));
-        done(allow, permissionsMissing().isEmpty());
-        done(companion, !getSystemService(CompanionDeviceManager.class).getAssociations().isEmpty());
-        done(access, getSystemService(android.app.NotificationManager.class)
-            .isNotificationListenerAccessGranted(new ComponentName(this, Calls.class)));
-        done(battery, getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
-        done(quiet, LinkService.noteHidden(this));
-        String nokia = Results.nokiaVersion(this);
-        done(sendApp, nokia.equals(Update.nokiaVersion(this)));
-        if (!nokia.isEmpty() && !nokia.equals(Update.nokiaVersion(this))) {
-            sendApp.setText("5. The Nokia has version " + nokia + ". Send it " + Update.nokiaVersion(this));
+    private void refresh() { for (Runnable r : live) r.run(); }
+
+    /** Gets the weather, events, plan and photos again. */
+    private void read() {
+        read = SystemClock.elapsedRealtime();
+        if (reader.isShutdown()) return;
+        reader.execute(() -> {
+            String[] e = Wire.split(Agenda.forNokia(this), 3), p = Wire.split(Plan.forNokia(this), 2);
+            List<Photos.Kept> k = Photos.kept(this);
+            main.post(() -> {
+                agenda = e;
+                plan = p;
+                boolean more = !Photos.same(photos, k);
+                photos = k;
+                if (more && (on(HOME) || on(PHOTOS)) || on(CALENDAR)) show();
+                else refresh();
+            });
+            // The internet may take a while, so the rest doesn't wait for it.
+            String[] w = Wire.split(Weather.forNokia(this), 6);
+            main.post(() -> {
+                weather = w;
+                if (on(WEATHER)) show();
+                else refresh();
+            });
+        });
+    }
+
+    // ---- Pages ----
+
+    private boolean on(String name) { return pages.get(pages.size() - 1).equals(name); }
+
+    private void go(String name) {
+        pages.add(name);
+        scrolled = 0;
+        show();
+    }
+
+    private void back() {
+        if (pages.size() > 1) pages.remove(pages.size() - 1);
+        scrolled = 0;
+        show();
+    }
+
+    private int scrolled;
+
+    /** Draws the page that is on top. */
+    void show() {
+        String name = pages.get(pages.size() - 1);
+        View before = findViewById(android.R.id.content);
+        if (before instanceof ViewGroup && ((ViewGroup) before).getChildAt(0) instanceof ScrollView && name.equals(before.getTag())) {
+            scrolled = ((ViewGroup) before).getChildAt(0).getScrollY();
         }
-        if (NokiaApp.busy) sendApp.setText("Replacing the app on the Nokia. This can take a few minutes");
+        live.clear();
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackground(look.back());
+        scroll.setFillViewport(true);
+        page = look.column();
+        scroll.addView(page);
+        scroll.setOnApplyWindowInsetsListener((v, in) -> {
+            android.graphics.Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            v.setPadding(i.left, i.top, i.right, i.bottom);
+            return in;
+        });
+        page.setPadding(look.dp(16), look.dp(14), look.dp(16), look.dp(24));
+        page.addView(look.top(name, name.equals(HOME) ? null : v -> back(), name.equals(HOME) ? v -> go(SETTINGS) : null));
+        switch (name) {
+            case SETTINGS: settings(); break;
+            case ALLOW: allow(); break;
+            case TESTS: tests(); break;
+            case RESULTS: results(); break;
+            case WEATHER: weather(); break;
+            case PLAN: plan(); break;
+            case CALENDAR: calendar(); break;
+            case LISTS: pages(Pages.LISTS); break;
+            case NOTES: pages(Pages.NOTES); break;
+            case NEWS: news(); break;
+            case MESSAGES: messages(); break;
+            case PHOTOS: photos(); break;
+            case REMINDER: reminder(); break;
+            default: home(); break;
+        }
+        refresh();
+        setContentView(scroll);
+        before = findViewById(android.R.id.content);
+        if (before != null) before.setTag(name);
+        int to = scrolled;
+        if (to > 0) scroll.post(() -> scroll.scrollTo(0, to));
+        // The back gesture leaves the app from the home screen, and goes up a page anywhere else.
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (pages.size() > 1 && back == null) {
+                back = this::back;
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, back);
+            } else if (pages.size() == 1 && back != null) {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(back);
+                back = null;
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation") // For Android 12, which has no other way.
+    @Override public void onBackPressed() {
+        if (pages.size() > 1) back();
+        else super.onBackPressed();
+    }
+
+    /** A line that opens or does something. */
+    private Look.Row row(LinearLayout card, String title, String below, Runnable press) {
+        Look.Row r = look.row(card, title, below, v -> press.run());
+        r.view.setTag(title);
+        return r;
+    }
+
+    private void home() {
+        LinearLayout todo = look.card(page);
+        Look.Row first = row(todo, "", "", this::firstThing);
+        live.add(() -> {
+            String[] s = firstSays();
+            todo.setVisibility(s == null ? View.GONE : View.VISIBLE);
+            if (s != null) first.say(s[0], s[1]);
+        });
+
+        // The Nokia
+        LinearLayout nokia = look.pale(page);
+        nokia.addView(look.picture("nokia", 62, 126));
+        LinearLayout side = look.column();
+        look.beside(nokia, side, 18);
+        look.text(side, "Nokia 6303i", 16, Look.DARK, false);
+        LinearLayout line = look.line();
+        side.addView(line);
+        TextView charge = look.text(line, "", 32, Look.DARK, true);
+        Look.Battery battery = look.battery(line);
+        TextView state = look.text(side, "", 16, Look.DARK, false);
+        Button find = look.button(side, "Find my Nokia", v -> with(s -> {
+            s.ringNokia(!s.nokiaRings());
+            refresh();
+        }));
+        live.add(() -> {
+            LinkService s = LinkService.live;
+            int now = s == null ? -1 : s.nokiaBattery();
+            charge.setText(now < 0 ? "Nokia" : now + "%");
+            line.setVisibility(now < 0 ? View.GONE : View.VISIBLE);
+            battery.level(now);
+            state.setText(s == null ? "The link is stopped" : s.isLinked() ? "Linked" : "Not linked. Open A17 Link on the Nokia");
+            find.setText(s != null && s.nokiaRings() ? "Stop the ringing" : "Find my Nokia");
+        });
+
+        // Now and in an hour
+        LinearLayout day = look.card(page);
+        day.setOrientation(LinearLayout.HORIZONTAL);
+        look.press(day, v -> go(PLAN));
+        TextView[][] two = new TextView[2][];
+        for (int i = 0; i < 2; i++) {
+            LinearLayout c = look.column();
+            look.beside(day, c, i * 14);
+            look.text(c, i == 0 ? "Now" : "In an hour", 16, Look.BLUE, false);
+            two[i] = new TextView[] {look.oneLine(look.text(c, "", 23, Look.INK, true)), look.oneLine(look.text(c, "", 15, Look.SOFT, false))};
+        }
+        live.add(() -> {
+            for (int i = 0; i < 2; i++) {
+                String[] s = Today.at(plan, Calendar.getInstance(), i * 60);
+                two[i][0].setText(s[0]);
+                two[i][1].setText(s[1]);
+            }
+        });
+
+        LinearLayout r = null;
+        String[] names = {WEATHER, PLAN, CALENDAR, LISTS, NOTES, NEWS, MESSAGES, PHOTOS, REMINDER},
+            icons = {"weather", "plan", "calendar", "lists", "notes", "news", "messages", "photos", "reminder"};
+        for (int i = 0; i < names.length; i++) {
+            if (i % 3 == 0) {
+                r = look.line();
+                page.addView(r, look.room(i == 0 ? 12 : 8));
+            }
+            String name = names[i];
+            TextView below = look.tile(r, icons[i], name, i % 3 != 0, v -> go(name));
+            live.add(() -> below.setText(below(name)));
+        }
+
+        if (photos.isEmpty()) return;
+        LinearLayout last = look.card(page);
+        look.press(last, v -> go(PHOTOS));
+        LinearLayout top = look.line();
+        last.addView(top);
+        TextView title = look.text(top, "Latest from the Nokia", 18, Look.INK, true);
+        ((LinearLayout.LayoutParams) title.getLayoutParams()).weight = 1;
+        look.text(top, "All photos", 16, Look.BLUE, false);
+        LinearLayout shots = look.line();
+        last.addView(shots, look.room(12));
+        for (int i = 0; i < 3; i++) shots.addView(look.thumb(i < photos.size() ? photos.get(i).small : null), look.third(i > 0, 64));
+    }
+
+    /** The line under a tile. */
+    private String below(String name) {
+        int n;
+        switch (name) {
+            case WEATHER: return weather[0].isEmpty() ? Weather.town(this).isEmpty() ? "Choose a town" : "" : weather[3] + "\u00b0, " + weather[0];
+            case PLAN: return "Your week";
+            case CALENDAR:
+                if (!Agenda.allowed(this)) return "Allow it";
+                n = 0;
+                for (int i = 3; i + 6 < agenda.length; i += 7) if (agenda[i].equals(agenda[1])) n++;
+                return agenda[1].isEmpty() ? "" : n == 0 ? "Free today" : n + " today";
+            case LISTS: return many(Pages.all(this, Pages.LISTS).size(), "list");
+            case NOTES: return many(Pages.all(this, Pages.NOTES).size(), "note");
+            case NEWS:
+                n = News.own(this).isEmpty() ? 0 : 1;
+                for (int i = 0; i < News.FEEDS.length; i++) if (News.on(this, i)) n++;
+                return many(n, "topic");
+            case MESSAGES: return many(Setup.count(this), "reply").replace("replys", "replies");
+            case PHOTOS: return many(photos.size(), "photo");
+            default: return "Add one";
+        }
+    }
+
+    private static String many(int n, String what) { return (n == 0 ? "No" : "" + n) + " " + what + (n == 1 ? "" : "s"); }
+
+    /** What needs doing before everything works, or null. */
+    private String[] firstSays() {
+        int left = missing();
+        if (left > 0) return new String[] {"Finish setting up", many(left, "step") + " left"};
+        if (ready || waiting != null) return new String[] {updateSays, "Version " + Update.version(this) + " is running now"};
+        if (NokiaApp.busy) return new String[] {"Replacing the app on the Nokia", "This can take a few minutes"};
+        if (oldNokia()) return new String[] {"Update the app on the Nokia", "It has version " + Results.nokiaVersion(this) + ", and "
+            + Update.nokiaVersion(this) + " is ready"};
+        return null;
+    }
+
+    private void firstThing() {
+        if (missing() > 0) go(ALLOW);
+        else if (ready || waiting != null) checkForUpdate(true);
+        else if (oldNokia()) updateNokia();
+    }
+
+    private boolean oldNokia() {
+        String n = Results.nokiaVersion(this);
+        return !n.isEmpty() && !n.equals(Update.nokiaVersion(this));
+    }
+
+    private int missing() { return (permissionsMissing().isEmpty() ? 0 : 1) + (chosen() ? 0 : 1) + (listens() ? 0 : 1) + (awake() ? 0 : 1); }
+
+    private boolean chosen() { return !getSystemService(CompanionDeviceManager.class).getAssociations().isEmpty(); }
+
+    private boolean listens() {
+        return getSystemService(android.app.NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(this, Calls.class));
+    }
+
+    private boolean awake() { return getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()); }
+
+    private void settings() {
+        look.heading(page, "Nokia app");
+        LinearLayout c = look.card(page);
+        Look.Row on = row(c, "Update the app on the Nokia", "", this::updateNokia);
+        live.add(() -> {
+            String n = Results.nokiaVersion(this);
+            on.say(on.view.getTag().toString(), NokiaApp.busy ? "Replacing it now. This can take a few minutes" : n.isEmpty() ? "Send it by Bluetooth"
+                : oldNokia() ? "It has " + n + ", and " + Update.nokiaVersion(this) + " is ready" : "Version " + n + " is up to date");
+        });
+        look.heading(page, "This app");
+        c = look.card(page);
+        if (Update.possible(this)) {
+            Look.Row update = row(c, updateSays, "", () -> checkForUpdate(true));
+            live.add(() -> update.say(updateSays, "Version " + Update.version(this) + " is running now"));
+        }
+        Look.Row may = row(c, ALLOW, "", () -> go(ALLOW));
+        live.add(() -> may.say(ALLOW, missing() > 0 ? many(missing(), "step") + " left" : "Bluetooth, messages, calendar, camera"));
+        Look.Row low = row(c, "Low battery alert", "", () -> {
+            Setup.lowAlert(this, !Setup.lowAlert(this));
+            refresh();
+        });
+        live.add(() -> low.say("Low battery alert", Setup.lowAlert(this) ? "On, when the Nokia is at 15%" : "Off"));
+        look.heading(page, "Help with problems");
+        c = look.card(page);
+        row(c, TESTS, "Pretend call, test message", () -> go(TESTS));
+        row(c, RESULTS, "Share or clear them", () -> go(RESULTS));
+        Look.Row stop = row(c, "Stop the link", "", () -> {
+            if (LinkService.live != null) stopService(new Intent(this, LinkService.class));
+            else if (granted(Manifest.permission.BLUETOOTH_CONNECT)) startLink();
+        });
+        live.add(() -> {
+            if (LinkService.live != null) stop.say("Stop the link", "Until you open the app again");
+            else stop.say("Start the link", "It is stopped");
+        });
+    }
+
+    private void allow() {
+        look.about(page, "The first four make the link work. The rest are for single tools.");
+        LinearLayout c = look.card(page);
+        step(c, "1. Bluetooth, sound and notifications", () -> permissionsMissing().isEmpty(), this::askPermissions);
+        step(c, "2. Choose the Nokia", this::chosen, this::chooseNokia);
+        step(c, "3. See messages and calls", this::listens, () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        step(c, "4. Keep the link awake", this::awake, () -> open(new Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))));
+        c = look.card(page);
+        step(c, "Calendar and reminders", () -> Agenda.allowed(this) && Reminder.allowed(this), this::askCalendar);
+        step(c, "Camera, for the Nokia to use", () -> granted(Manifest.permission.CAMERA),
+            () -> requestPermissions(new String[] {Manifest.permission.CAMERA}, 4));
+        step(c, "Hide the permanent notification", () -> LinkService.noteHidden(this), this::hideNote);
+    }
+
+    private void step(LinearLayout card, String title, java.util.function.BooleanSupplier done, Runnable press) {
+        Look.Row r = row(card, title, "", press);
+        live.add(() -> r.say(title, done.getAsBoolean() ? "\u2713 Done" : "Not done yet"));
+    }
+
+    private void askCalendar() { requestPermissions(new String[] {Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR}, 3); }
+
+    private void tests() {
+        look.about(page, "Open the app on the Nokia first.");
+        LinearLayout c = look.card(page);
+        row(c, "Send a message to the Nokia", "", () -> with(s -> s.message("Test message", "Hello from the A17")));
+        row(c, "Pretend someone is calling", "", () -> with(LinkService::pretendCall));
+        row(c, "End the pretend call", "", () -> with(LinkService::callEnded));
+    }
+
+    private void results() {
+        LinearLayout c = look.card(page);
+        row(c, "Share the results", "Without your messages", this::share);
+        row(c, "Clear the results", "", () -> {
+            Results.clear(this);
+            refresh();
+        });
+        TextView log = look.text(look.card(page), "", 14, Look.SOFT, false);
+        log.setTextIsSelectable(true);
+        live.add(() -> {
+            LinkService s = LinkService.live;
+            String report = Results.report(this, s == null ? 0 : s.linkedMs());
+            if (!report.contentEquals(log.getText()) && !log.hasSelection()) log.setText(report);
+        });
+    }
+
+    private void weather() {
+        LinearLayout c = look.card(page);
+        if (weather[0].isEmpty()) {
+            look.text(c, Weather.town(this).isEmpty() ? "Choose your town first." : weather[1], 17, Look.INK, false);
+        } else {
+            c.setOrientation(LinearLayout.HORIZONTAL);
+            c.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            c.addView(look.picture("sky" + weather[4], 72, 72));
+            LinearLayout side = look.column();
+            look.beside(c, side, 16);
+            look.text(side, weather[3] + "\u00b0", 36, Look.INK, true);
+            look.text(side, weather[5], 17, Look.SOFT, false);
+            c = look.card(page);
+            for (int i = 6; i + 5 < weather.length; i += 6) {
+                LinearLayout day = look.line();
+                day.setMinimumHeight(look.dp(48));
+                c.addView(day);
+                day.addView(look.picture("sky" + weather[i + 2], 32, 32));
+                TextView name = look.text(day, i == 6 ? "Today" : weather[i + 1], 17, Look.INK, false);
+                LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) name.getLayoutParams();
+                p.weight = 1;
+                p.leftMargin = look.dp(12);
+                if (!weather[i + 5].isEmpty()) look.text(day, "Rain " + weather[i + 5] + "%   ", 15, Look.SOFT, false);
+                look.text(day, weather[i + 3] + "\u00b0 / " + weather[i + 4] + "\u00b0", 17, Look.INK, true);
+            }
+        }
         String place = Weather.town(this);
-        town.setText(place.isEmpty() ? "Choose your town" : "Town: " + place);
-        done(calendar, Agenda.allowed(this) && Reminder.allowed(this));
-        done(camera, granted(Manifest.permission.CAMERA));
-        if (shown != Photos.last) {
-            shown = Photos.last;
-            photo.setImageBitmap(shown);
-            photo.setVisibility(View.VISIBLE);
-            photoText.setText(Photos.about);
+        row(look.card(page), place.isEmpty() ? "Choose your town" : "Change the town", place, this::askTown);
+        TextView credit = look.text(page, Weather.CREDIT, 13, Look.SOFT, false);
+        credit.setMinHeight(look.dp(48));
+        credit.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        credit.setOnClickListener(v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/"))));
+    }
+
+    private void plan() {
+        look.about(page, "Your usual week. The Nokia shows it hour by hour, together with your calendar.");
+        LinearLayout c = look.card(page);
+        for (int i = 1; i <= 7; i++) {
+            int day = i;
+            Look.Row r = row(c, Plan.DAYS[i - 1], "", () -> editDay(day));
+            live.add(() -> {
+                StringBuilder s = new StringBuilder();
+                for (String[] p : Plan.parts(Plan.day(this, day))) {
+                    s.append(s.length() == 0 ? "" : ", ").append(p[0].substring(0, 2)).append(':').append(p[0].substring(2)).append(' ').append(p[2]);
+                }
+                r.say(Plan.DAYS[day - 1], s.length() == 0 ? "Nothing yet" : s.toString());
+            });
         }
-        String report = Results.report(this, now);
-        if (!report.contentEquals(log.getText()) && !log.hasSelection()) log.setText(report);
+    }
+
+    private void calendar() {
+        if (!Agenda.allowed(this) || !Reminder.allowed(this)) {
+            row(look.card(page), "Allow the calendar", "To show your events on the Nokia, and add reminders", this::askCalendar);
+        }
+        if (agenda[0].equals("1")) {
+            LinearLayout c = look.card(page);
+            if (agenda.length < 10) look.text(c, "Nothing in the next two weeks.", 17, Look.INK, false);
+            for (int i = 3; i + 6 < agenda.length; i += 7) {
+                look.row(c, agenda[i + 3], (agenda[i].equals(agenda[1]) ? "Today" : agenda[i + 1]) + ", " + agenda[i + 2]
+                    + (agenda[i + 4].isEmpty() ? "" : ", " + agenda[i + 4]), null);
+            }
+        }
+        LinearLayout c = look.card(page);
+        row(c, "Add a reminder", "", () -> go(REMINDER));
+        row(c, "Send to the Nokia's own calendar", "Choose the events", this::chooseEvents);
+    }
+
+    private void pages(String kind) {
+        boolean notes = kind.equals(Pages.NOTES);
+        look.about(page, notes ? "They stay on the Nokia, so you can read them there without this phone."
+            : "Tick them off on the Nokia, also without this phone.");
+        List<String[]> all = Pages.all(this, kind);
+        if (!all.isEmpty()) {
+            LinearLayout c = look.card(page);
+            for (int i = 0; i < all.size(); i++) {
+                int at = i;
+                String text = all.get(i)[1];
+                row(c, all.get(i)[0], notes ? text.replace('\n', ' ') : many(Pages.lines(text).size(), "thing"), () -> editPage(kind, at));
+            }
+        }
+        if (all.size() < Pages.MOST) look.button(page, notes ? "New note" : "New checklist", v -> editPage(kind, -1));
+    }
+
+    private void news() {
+        look.about(page, "Press the ones you want on the Nokia.");
+        LinearLayout c = look.card(page);
+        for (int i = 0; i < News.FEEDS.length; i++) {
+            int n = i;
+            look.toggle(c, News.FEEDS[i][0], News.on(this, i), yes -> {
+                News.on(this, n, yes);
+                changed();
+            });
+        }
+        String own = News.own(this);
+        row(look.card(page), "Another feed", own.isEmpty() ? "Any RSS address" : own, this::ownNews);
+    }
+
+    private void messages() {
+        LinearLayout c = look.card(page);
+        Look.Row r = row(c, "Saved replies", "", this::editReplies);
+        live.add(() -> r.say("Saved replies", Setup.replies(this).replace("\n", ", ")));
+        look.heading(page, "Apps that reach the Nokia");
+        java.util.Map<String, String> apps = Notes.apps(this);
+        if (!listens()) {
+            row(look.card(page), "Allow it to see messages and calls", "", () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        } else if (apps.isEmpty()) {
+            look.about(page, "Apps appear here after their first notification.");
+        }
+        if (apps.isEmpty()) return;
+        c = look.card(page);
+        for (java.util.Map.Entry<String, String> a : apps.entrySet()) {
+            look.toggle(c, a.getKey(), Notes.on(this, a.getValue()), yes -> Notes.on(this, a.getValue(), yes));
+        }
+    }
+
+    private void photos() {
+        ImageView now = look.wide(page);
+        TextView about = look.text(page, "", 15, Look.SOFT, false);
+        live.add(() -> {
+            boolean on = Photos.watching();
+            now.setVisibility(on ? View.VISIBLE : View.GONE);
+            about.setVisibility(now.getVisibility());
+            if (!on) return;
+            now.setImageBitmap(Photos.last);
+            about.setText(Photos.about);
+        });
+        if (photos.isEmpty()) look.text(page, "Press 4 on the Nokia and take a photo. It appears here and in the gallery.", 17, Look.INK, false);
+        LinearLayout r = null;
+        for (int i = 0; i < photos.size(); i++) {
+            if (i % 3 == 0) {
+                r = look.line();
+                page.addView(r, look.room(8));
+            }
+            Photos.Kept k = photos.get(i);
+            ImageView v = look.thumb(k.small);
+            v.setContentDescription(k.name);
+            v.setOnClickListener(x -> open(new Intent(Intent.ACTION_VIEW).setDataAndType(k.uri, "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)));
+            r.addView(v, look.third(i % 3 != 0, 84));
+        }
+        // Keeps the last ones as wide as the others.
+        for (int i = photos.size(); i % 3 != 0; i++) r.addView(new View(this), look.third(true, 84));
+    }
+
+    private void reminder() {
+        if (!Agenda.allowed(this) || !Reminder.allowed(this)) {
+            row(look.card(page), "Allow the calendar", "Reminders are kept there", this::askCalendar);
+        }
+        look.about(page, "What and when. For example: Dentist tomorrow at 3pm");
+        EditText e = look.type(page, typed, "What and when");
+        TextView means = look.text(look.card(page), "", 18, Look.INK, false);
+        Runnable say = () -> {
+            typed = e.getText().toString();
+            Reminder r = Reminder.read(typed, Calendar.getInstance());
+            means.setText(r == null ? "Nothing typed yet" : r.what + "\n" + new java.text.SimpleDateFormat("EEEE d MMMM, HH:mm", java.util.Locale.UK).format(r.start.getTime()));
+        };
+        live.add(say);
+        e.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(android.text.Editable s) { say.run(); }
+        });
+        look.button(page, "Save", v -> {
+            Reminder r = Reminder.read(e.getText().toString(), Calendar.getInstance());
+            if (r == null) {
+                toast("Type what and when first");
+                return;
+            }
+            String how = Reminder.save(this, r.what, r.number());
+            toast(how.startsWith("Saved") ? "Saved in your calendar" : how);
+            if (!how.startsWith("Saved")) return;
+            typed = "";
+            getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(e.getWindowToken(), 0);
+            changed();
+            back();
+        });
+    }
+
+    /** Something the Nokia should know about has changed. */
+    private void changed() {
+        if (LinkService.live != null) LinkService.live.tellNews();
+        read();
     }
 
     // ---- Set up ----
@@ -216,8 +642,8 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         if (granted(Manifest.permission.BLUETOOTH_CONNECT)) startLink();
-        if (code == 3 && LinkService.live != null) LinkService.live.tellNews();
-        refresh();
+        if (code == 3) changed();
+        show();
     }
 
     /** Only the owner of the phone can switch this off, so this opens the right switch. The link runs on without it. */
@@ -337,7 +763,7 @@ public class MainActivity extends Activity {
     private LinearLayout form() {
         LinearLayout f = new LinearLayout(this);
         f.setOrientation(LinearLayout.VERTICAL);
-        f.setPadding(dp(24), dp(12), dp(24), 0);
+        f.setPadding(look.dp(24), look.dp(12), look.dp(24), 0);
         return f;
     }
 
@@ -348,7 +774,7 @@ public class MainActivity extends Activity {
             .setPositiveButton("Save", (d, w) -> {
                 save.run();
                 if (LinkService.live != null) LinkService.live.tellSetup();
-                refresh();
+                show();
             });
     }
 
@@ -382,8 +808,9 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < names.length; i++) names[i] = all.get(i).name + "\n" + all.get(i).where;
                 new AlertDialog.Builder(this).setTitle("Which one?").setItems(names, (d, n) -> {
                     Weather.town(this, all.get(n));
-                    if (LinkService.live != null) LinkService.live.tellNews();
-                    refresh();
+                    weather = new String[] {"", "Fetching the weather"};
+                    changed();
+                    show();
                 }).show();
             });
         }).start();
@@ -427,16 +854,6 @@ public class MainActivity extends Activity {
             }).show();
     }
 
-    private void chooseDay() {
-        String[] names = new String[7];
-        for (int i = 0; i < 7; i++) {
-            int n = Plan.parts(Plan.day(this, i + 1)).size();
-            names[i] = Plan.DAYS[i] + (n == 0 ? "" : " (" + n + ")");
-        }
-        new AlertDialog.Builder(this).setTitle("Weekly timetable").setItems(names, (d, n) -> editDay(n + 1))
-            .setNegativeButton("Close", null).show();
-    }
-
     private void editDay(int day) {
         LinearLayout f = form();
         EditText e = field(f, "One on each line, starting with the time. For example:\n07:00 Breakfast\n09:00-12:30 Work\n18:00-19:00 Gym",
@@ -453,22 +870,8 @@ public class MainActivity extends Activity {
         for (int i = from; i <= to; i++) Plan.day(this, i, all);
         int lost = Plan.lines(all) - Plan.parts(all).size();
         toast(lost == 0 ? "Saved" : lost + (lost == 1 ? " line has" : " lines have") + " no clear time, so the Nokia won't show " + (lost == 1 ? "it" : "them"));
-        if (LinkService.live != null) LinkService.live.tellNews();
-        chooseDay();
-    }
-
-    private void chooseNews() {
-        String[] names = new String[News.FEEDS.length];
-        boolean[] on = new boolean[names.length];
-        for (int i = 0; i < names.length; i++) {
-            names[i] = News.FEEDS[i][0];
-            on[i] = News.on(this, i);
-        }
-        new AlertDialog.Builder(this).setTitle("News on the Nokia")
-            .setMultiChoiceItems(names, on, (d, n, yes) -> News.on(this, n, yes))
-            .setNeutralButton("Another feed", (d, w) -> ownNews())
-            .setPositiveButton("Done", null)
-            .setOnDismissListener(d -> { if (LinkService.live != null) LinkService.live.tellNews(); }).show();
+        changed();
+        refresh();
     }
 
     private void ownNews() {
@@ -480,19 +883,8 @@ public class MainActivity extends Activity {
             if (s.startsWith("http://")) s = "https" + s.substring(4);
             if (!s.isEmpty() && !s.startsWith("https://")) s = "https://" + s;
             News.own(this, s);
-            if (LinkService.live != null) LinkService.live.tellNews();
+            changed();
         }).show();
-    }
-
-    private void choosePage(String kind) {
-        boolean notes = kind.equals(Pages.NOTES);
-        List<String[]> all = Pages.all(this, kind);
-        String[] names = new String[all.size()];
-        for (int i = 0; i < names.length; i++) names[i] = all.get(i)[0];
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(notes ? "Notes" : "Checklists")
-            .setItems(names, (d, n) -> editPage(kind, n)).setNegativeButton("Close", null);
-        if (names.length < Pages.MOST) b.setPositiveButton(notes ? "New note" : "New checklist", (d, w) -> editPage(kind, -1));
-        b.show();
     }
 
     private void editPage(String kind, int at) {
@@ -519,8 +911,8 @@ public class MainActivity extends Activity {
     }
 
     private void pagesChanged(String kind) {
-        if (LinkService.live != null) LinkService.live.tellNews();
-        choosePage(kind);
+        changed();
+        show();
     }
 
     private void editReplies() {
@@ -530,21 +922,12 @@ public class MainActivity extends Activity {
         dialog("Saved replies", f, () -> Setup.replies(this, e.getText().toString())).show();
     }
 
-    private void chooseApps() {
-        java.util.Map<String, String> apps = Notes.apps(this);
-        if (apps.isEmpty()) {
-            toast("Apps appear here after their first notification");
-            return;
-        }
-        String[] names = apps.keySet().toArray(new String[0]);
-        boolean[] on = new boolean[names.length];
-        for (int i = 0; i < names.length; i++) on[i] = Notes.on(this, apps.get(names[i]));
-        new AlertDialog.Builder(this).setTitle("Apps that reach the Nokia")
-            .setMultiChoiceItems(names, on, (d, n, yes) -> Notes.on(this, apps.get(names[n]), yes))
-            .setPositiveButton("Done", null).show();
-    }
-
     // ---- Updates ----
+
+    private void updateSays(String s) {
+        updateSays = s;
+        refresh();
+    }
 
     private void checkForUpdate(boolean asked) {
         if (!Update.possible(this) || looking) return;
@@ -568,12 +951,12 @@ public class MainActivity extends Activity {
             String[] end = {"Check for an update"};
             try {
                 if (waiting != null && asked) {
-                    waiting.install(getApplicationContext(), s -> runOnUiThread(() -> update.setText(s)));
+                    waiting.install(getApplicationContext(), s -> runOnUiThread(() -> updateSays(s)));
                     end[0] = "Finishing the update";
                 } else {
                     waiting = Update.check(getApplicationContext());
                     if (waiting != null && waiting.quiet(this)) {
-                        runOnUiThread(() -> update.setText("Downloading " + waiting.name));
+                        runOnUiThread(() -> updateSays("Downloading " + waiting.name));
                         try {
                             waiting.fetch(getApplicationContext());
                             ready = true;
@@ -593,7 +976,7 @@ public class MainActivity extends Activity {
             }
             runOnUiThread(() -> {
                 looking = false;
-                update.setText(end[0]);
+                updateSays(end[0]);
             });
         }).start();
     }
@@ -612,8 +995,6 @@ public class MainActivity extends Activity {
             .putExtra(Intent.EXTRA_TEXT, Results.report(this, s == null ? 0 : s.linkedMs())), "Share the results"));
     }
 
-    // ---- Drawing ----
-
     private void open(Intent i) {
         try {
             startActivity(i);
@@ -623,56 +1004,4 @@ public class MainActivity extends Activity {
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
-
-    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
-
-    private TextView text(String s, int size, int colour, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(size);
-        t.setTextColor(colour);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        page.addView(t, room(4));
-        return t;
-    }
-
-    private void heading(String s) {
-        TextView t = text(s, 20, INK, true);
-        ((LinearLayout.LayoutParams) t.getLayoutParams()).topMargin = dp(24);
-        t.setAccessibilityHeading(true);
-    }
-
-    private Button button(String s, View.OnClickListener click) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setTag(s);
-        b.setAllCaps(false);
-        b.setTextSize(17);
-        b.setTextColor(INKDARK);
-        b.setMinHeight(dp(52));
-        b.setBackground(panel(PALE));
-        b.setOnClickListener(click);
-        page.addView(b, room(8));
-        return b;
-    }
-
-    private void done(Button b, boolean done) {
-        b.setText(done ? b.getTag() + " (done)" : (String) b.getTag());
-        b.setTextColor(done ? SOFT : INKDARK);
-        b.setBackground(panel(done ? PANEL : PALE));
-    }
-
-    private GradientDrawable panel(int colour) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(colour);
-        d.setCornerRadius(dp(10));
-        return d;
-    }
-
-    private LinearLayout.LayoutParams room(int above) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.topMargin = dp(above);
-        return p;
-    }
 }
