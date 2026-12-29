@@ -19,7 +19,7 @@ final class Screen extends Canvas implements CommandListener {
     // What is on screen
     private static final int OPENING = 0, HOME = 1, MESSAGES = 4, MESSAGE = 5, CALL = 6,
         TALKING = 7, FIND = 8, MORE = 9, SETTINGS = 10, TEXT = 11, CAMERA = 12, WEATHER = 13, WEEK = 14, CALENDAR = 15, GYM = 16, PLAN = 17,
-        CAMERAS = 18, LENS = 19, SUMMARY = 20, REMIND = 21, LISTEN = 22, CHECK = 23, LISTS = 24, LIST = 25, NOTES = 26, SAID = 27, NEWS = 28, STORY = 29, RUNG = 30, CONTROLS = 31;
+        CAMERAS = 18, LENS = 19, SUMMARY = 20, REMIND = 21, LISTEN = 22, CHECK = 23, LISTS = 24, LIST = 25, NOTES = 26, SAID = 27, NEWS = 28, STORY = 29, RUNG = 30, CONTROLS = 31, BABBLE = 32;
 
     private static final int LEFT = -6, RIGHT = -7, MIDDLE = -5;
     /** The green and red keys. Most Nokias keep these to themselves, but if they arrive they should work. */
@@ -359,12 +359,35 @@ final class Screen extends Canvas implements CommandListener {
 
     /** The A17 is looking for this phone. False if that has to wait. */
     boolean rung() {
-        if (view == CALL || view == TALKING || view == LISTEN) return false;
+        if (view == CALL || view == TALKING || view == LISTEN || view == BABBLE) return false;
         leave();
+        timeIsUp = false;
         show(RUNG);
         if (display.getCurrent() != this) display.setCurrent(this);
         return true;
     }
+
+    private volatile boolean timeIsUp; // it rings for the timer, not to be found
+
+    /** The timer has ended, and a pretend call comes in. False if that has to wait. */
+    boolean timeUp(String who) {
+        if (view == BABBLE || !rung()) return false;
+        phone.silence();
+        caller = who.length() == 0 ? "Unknown number" : who;
+        timeIsUp = true;
+        repaint();
+        return true;
+    }
+
+    private volatile String caller = "";
+    private volatile long babbleSince;
+
+    private void hangUpBabble() {
+        phone.silence();
+        show(HOME);
+    }
+
+    boolean timeIsUp() { return view == RUNG && timeIsUp; }
 
     void found() {
         if (view != RUNG) return;
@@ -418,6 +441,18 @@ final class Screen extends Canvas implements CommandListener {
         boolean middle = k == MIDDLE || (k < 0 && k != LEFT && k != RIGHT && getGameAction(k) == FIRE);
         int step = move(k);
         int number = k >= KEY_NUM1 && k <= KEY_NUM9 ? k - KEY_NUM0 : 0;
+        if (timeIsUp()) {
+            if (k == LEFT || k == GREEN || middle) {
+                babbleSince = System.currentTimeMillis();
+                show(BABBLE);
+                phone.babble();
+            } else if (k == RIGHT) hangUpBabble();
+            return;
+        }
+        if (view == BABBLE) {
+            if (middle || k == RIGHT) hangUpBabble();
+            return;
+        }
         if (view == RUNG) { // Any key will do.
             phone.sendLater(Wire.FOUND);
             found();
@@ -1075,6 +1110,7 @@ final class Screen extends Canvas implements CommandListener {
             case LENS: lens(g, y, w, foot); break;
             case SUMMARY: summary(g, y, w, foot); break;
             case RUNG: rung(g, y, w, foot); break;
+            case BABBLE: babble(g, y, w, foot); break;
             case CONTROLS: controls(g, y, w, foot); break;
             case SAID: said(g, y, w, foot); break;
             case NEWS: news(g, y, w, foot); break;
@@ -1806,7 +1842,30 @@ final class Screen extends Canvas implements CommandListener {
         keys(g, "", "Open", "Back", w, foot);
     }
 
+    /** The pretend call. It leaves out the A17, so that it looks like any other call. */
+    private void babble(Graphics g, int y, int w, int foot) {
+        boolean on = view == BABBLE;
+        int t = y + (foot - y - 100 - big.getHeight() - 2 * plain.getHeight()) / 2;
+        g.drawImage(person, w / 2, t, Graphics.HCENTER | Graphics.TOP);
+        g.setColor(INK);
+        g.setFont(big);
+        t = center(g, fit(caller, big, w - 16), t + 108, w);
+        g.setFont(plain);
+        int s = (int) ((System.currentTimeMillis() - babbleSince) / 1000);
+        center(g, on ? s / 60 + ":" + two(s % 60) : "calling", t, w);
+        if (on) {
+            keys(g, "", "Hang up", "", w, foot);
+            repaintSoon(BABBLE);
+        } else {
+            keys(g, "Answer", "", "Hang up", w, foot);
+        }
+    }
+
     private void rung(Graphics g, int y, int w, int foot) {
+        if (timeIsUp) {
+            babble(g, y, w, foot);
+            return;
+        }
         y = heading(g, "Find my Nokia", "", y, w);
         int t = y + (foot - y - 87 - 2 * big.getHeight()) / 2;
         g.drawImage(finder, w / 2, t, Graphics.HCENTER | Graphics.TOP);

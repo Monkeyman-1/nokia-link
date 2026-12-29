@@ -66,6 +66,128 @@ final class Phone implements Runnable, DiscoveryListener {
         new Thread(new Runnable() {
             public void run() { heartbeat(); }
         }).start();
+        // The time is kept, so closing the app by accident doesn't lose the timer.
+        String t = load(TIMER);
+        if (t != null && t.length() > 0) try {
+            String[] f = Wire.split(t, 2);
+            long end = Long.parseLong(f[0]);
+            if (System.currentTimeMillis() - end < 10 * 60000L) timer(end, f[1]);
+        } catch (NumberFormatException e) { }
+    }
+
+    // ---- The timer that is set on the A17. The countdown is here, so it needs no link ----
+
+    private static final String TIMER = "timer", SOUND = "sound";
+    private static final int RING_MS = 120000;
+    private volatile long timerEnd;
+
+    /** Seconds until it rings, or -1 without a timer. */
+    int timerLeft() {
+        long end = timerEnd;
+        return end == 0 ? -1 : (int) Math.max(0, (end - System.currentTimeMillis() + 999) / 1000);
+    }
+
+    private void timer(final long end, final String who) {
+        timerEnd = end;
+        save(TIMER, end == 0 ? "" : Wire.fields(new String[] {"" + end, who}));
+        screen.repaint();
+        if (end == 0) return;
+        new Thread(new Runnable() {
+            public void run() {
+                while (running && timerEnd == end) {
+                    long left = end - System.currentTimeMillis();
+                    if (left <= 0) {
+                        if (screen.timeUp(who)) break; // Otherwise there is a call or a recording, and it waits for that.
+                        left = 1000;
+                    }
+                    pause((int) Math.min(left, 1000));
+                    screen.repaint();
+                }
+                if (!running || timerEnd != end) return;
+                timerEnd = 0;
+                save(TIMER, "");
+                if (screen.timeIsUp()) ring();
+                sendLater(Wire.TIMER_SAYS, "rang");
+                for (int i = 0; i < RING_MS / 500 && running && screen.timeIsUp(); i++) pause(500);
+                if (screen.timeIsUp()) silence(); // It rang long enough. The screen stays, to show that it did.
+            }
+        }).start();
+    }
+
+    /** Keeps the A17's sound for the timer, or goes back to the usual one. */
+    private void sound(String kind, byte[] b) {
+        try {
+            try { RecordStore.deleteRecordStore(SOUND); } catch (Exception e) { }
+            if (b.length > 0) {
+                RecordStore store = RecordStore.openRecordStore(SOUND, true);
+                try {
+                    byte[] k = Wire.text(kind);
+                    store.addRecord(k, 0, k.length);
+                    store.addRecord(b, 0, b.length);
+                } finally {
+                    store.closeRecordStore();
+                }
+            }
+            sendLater(Wire.TIMER_SAYS, "sound");
+        } catch (Throwable e) {
+            sendLater(Wire.TIMER_SAYS, "The Nokia couldn't keep that sound: " + message(e));
+        }
+    }
+
+    /** Made-up talking, over and over until it hangs up. */
+    synchronized void babble() {
+        silence();
+        Player p = null;
+        try {
+            p = Manager.createPlayer(getClass().getResourceAsStream("/babble.wav"), "audio/x-wav");
+            p.realize();
+            loud(p);
+            p.setLoopCount(-1);
+            p.start();
+            ringer = p;
+        } catch (Throwable e) {
+            if (p != null) p.close();
+            sendLater(Wire.REPORT, "babble: " + message(e));
+        }
+    }
+
+    private static void loud(Player p) {
+        try {
+            ((javax.microedition.media.control.VolumeControl) p.getControl("VolumeControl")).setLevel(100);
+        } catch (Throwable e) { } // It plays as loud as the phone is set.
+    }
+
+    /** The timer's tune: the one from the A17, or else the one in the app. Null if the phone can't play either. */
+    private Player tune() {
+        byte[] b = null;
+        String kind = "";
+        try {
+            RecordStore store = RecordStore.openRecordStore(SOUND, false);
+            try {
+                kind = string(store.getRecord(1));
+                b = store.getRecord(2);
+            } finally {
+                store.closeRecordStore();
+            }
+        } catch (Throwable e) {
+            b = null; // There is none.
+        }
+        for (int i = b == null ? 1 : 0; i < 2; i++) {
+            Player p = null;
+            try {
+                p = Manager.createPlayer(i == 0 ? new java.io.ByteArrayInputStream(b) : getClass().getResourceAsStream("/alarm.mid"), i == 0 ? kind : "audio/midi");
+                p.realize();
+                p.prefetch();
+                loud(p);
+                p.setLoopCount(-1);
+                p.start();
+                return p;
+            } catch (Throwable e) {
+                if (p != null) p.close();
+                sendLater(Wire.REPORT, "timer sound " + (i == 0 ? kind : "midi") + ": " + message(e));
+            }
+        }
+        return null;
     }
 
     void stop() {
@@ -203,6 +325,8 @@ final class Phone implements Runnable, DiscoveryListener {
             say("Linked to the A17");
             screen.linked();
             batterySent = -1;
+            int left = timerLeft();
+            if (left >= 0) send(Wire.TIMER_SAYS, Wire.text("" + left));
             handle(first);
             while (running) handle(Wire.read(i));
         } catch (IOException e) {
@@ -270,6 +394,17 @@ final class Phone implements Runnable, DiscoveryListener {
                 if (w.text().equals("off")) screen.found();
                 else if (screen.rung()) ring();
                 else sendLater(Wire.FOUND);
+                break;
+            case Wire.TIMER: {
+                String[] f = Wire.split(w.text(), 2);
+                int seconds = Wire.number(f[0], 0);
+                if (seconds <= 0) screen.found();
+                timer(seconds <= 0 ? 0 : System.currentTimeMillis() + seconds * 1000L, f[1]);
+                sendLater(Wire.TIMER_SAYS, seconds <= 0 ? "off" : "" + seconds);
+                break;
+            }
+            case Wire.SOUND:
+                sound(w.first(), w.rest());
                 break;
             case Wire.CONTROLS:
                 screen.controls(Wire.split(w.text(), 1));
@@ -524,7 +659,8 @@ final class Phone implements Runnable, DiscoveryListener {
 
     private synchronized void ring() {
         if (ringer != null) return;
-        try {
+        if (screen.timeIsUp()) ringer = tune();
+        if (ringer == null) try {
             // Two notes, long enough to be noticed, played over and over.
             byte[] tune = {-2, 1, -3, 30, 84, 8, 79, 8, 84, 8, 79, 8, -1, 16};
             ringer = Manager.createPlayer(Manager.TONE_DEVICE_LOCATOR);

@@ -43,7 +43,7 @@ import link.Wire;
 public class MainActivity extends Activity {
     private static final String HOME = "A17 Link", SETTINGS = "Settings", ALLOW = "What it may use", TESTS = "Tests", RESULTS = "Results",
         WEATHER = "Weather", PLAN = "Day plan", CALENDAR = "Calendar", LISTS = "Checklists", NOTES = "Notes", NEWS = "News",
-        MESSAGES = "Messages", PHOTOS = "Photos", REMINDER = "Reminder";
+        MESSAGES = "Messages", PHOTOS = "Photos", REMINDER = "Reminder", TIMER = "Fake call";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
@@ -186,6 +186,7 @@ public class MainActivity extends Activity {
             case MESSAGES: messages(); break;
             case PHOTOS: photos(); break;
             case REMINDER: reminder(); break;
+            case TIMER: timer(); break;
             default: home(); break;
         }
         refresh();
@@ -252,6 +253,8 @@ public class MainActivity extends Activity {
             state.setText(s == null ? "The link is stopped" : s.isLinked() ? "Linked" : "Not linked. Open A17 Link on the Nokia");
             find.setText(s != null && s.nokiaRings() ? "Stop the ringing" : "Find my Nokia");
         });
+
+        timerCard(true);
 
         // Now and in an hour
         LinearLayout day = look.card(page);
@@ -578,6 +581,113 @@ public class MainActivity extends Activity {
         }
         // Keeps the last ones as wide as the others.
         for (int i = photos.size(); i % 3 != 0; i++) r.addView(new View(this), look.third(true, 84));
+    }
+
+    /** Sets the timer, or shows it while it runs. */
+    private void timerCard(boolean home) {
+        LinearLayout c = look.card(page);
+        TextView title = look.text(c, "", 18, Look.INK, true), below = look.text(c, "", 15, Look.SOFT, false);
+        LinearLayout set = look.line();
+        c.addView(set, look.room(0));
+        int[] minutes = home ? new int[] {5, 10} : new int[] {5, 7, 10};
+        for (int i = 0; i < minutes.length; i++) {
+            int m = minutes[i];
+            LinearLayout one = look.column();
+            look.beside(set, one, i == 0 ? 0 : 8);
+            look.button(one, m + " min", v -> startTimer(m * 60));
+        }
+        LinearLayout last = look.column();
+        look.beside(set, last, 8);
+        look.button(last, home ? "More" : "Other", v -> {
+            if (home) go(TIMER);
+            else askMinutes();
+        });
+        Button stop = look.button(c, "Cancel the call", v -> {
+            LinkService s = LinkService.live;
+            if (s != null) s.timer(0);
+            refresh();
+        });
+        live.add(() -> {
+            int left = LinkService.timerLeft();
+            LinkService s = LinkService.live;
+            boolean linked = s != null && s.isLinked(), knows = LinkService.knowsTimer(this);
+            title.setText(left < 0 ? "Fake call in" : "Fake call in " + left / 60 + ":" + (left % 60 < 10 ? "0" : "") + left % 60);
+            below.setText(left < 0 ? linked ? "" : "Open A17 Link on the Nokia first"
+                : knows ? LinkService.timerKept() ? "The Nokia is counting. It rings without this phone too" : linked ? "Telling the Nokia" : "Not on the Nokia yet. Open A17 Link there"
+                : linked ? "Keep the two phones near each other" : "Not linked, so it can't ring yet");
+            below.setVisibility(below.getText().length() == 0 ? View.GONE : View.VISIBLE);
+            set.setVisibility(left < 0 ? View.VISIBLE : View.GONE);
+            stop.setVisibility(left < 0 ? View.GONE : View.VISIBLE);
+        });
+    }
+
+    private void startTimer(int seconds) {
+        LinkService s = LinkService.live;
+        if (s == null) toast("Allow Bluetooth first, under the gear");
+        else s.timer(seconds);
+        refresh();
+    }
+
+    private void askMinutes() {
+        LinearLayout f = form();
+        EditText e = field(f, "Minutes", "", InputType.TYPE_CLASS_NUMBER);
+        new AlertDialog.Builder(this).setTitle("Fake call in").setView(f).setNegativeButton("Cancel", null)
+            .setPositiveButton("Start", (d, w) -> {
+                int n = Wire.number(e.getText().toString().trim(), 0);
+                if (n < 1 || n > 600) toast("Choose from 1 to 600 minutes");
+                else startTimer(n * 60);
+            }).show();
+    }
+
+    private void askCaller() {
+        LinearLayout f = form();
+        EditText e = field(f, "The name on the Nokia. Leave it empty for an unknown number.", Setup.caller(this),
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        dialog("Who is calling", f, () -> Setup.caller(this, e.getText().toString())).show();
+    }
+
+    private void timer() {
+        timerCard(false);
+        look.about(page, "A17 Link has to stay open on the Nokia. If you answer, someone babbles until you hang up.");
+        LinearLayout c = look.card(page);
+        row(c, "Try it", "Rings in 5 seconds", () -> with(s -> startTimer(5)));
+        Look.Row who = row(c, "Who is calling", "", this::askCaller);
+        live.add(() -> who.say("Who is calling", Setup.caller(this).isEmpty() ? "Unknown number" : Setup.caller(this)));
+        if (!LinkService.knowsTimer(this)) {
+            look.about(page, "The app on the Nokia is older, so it only rings. Update it for the call, the babble and the Arabic-style tune.");
+            return;
+        }
+        Look.Row own = row(c, "Use your own sound", "", () -> with(s -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), 5);
+            } catch (android.content.ActivityNotFoundException e) {
+                toast("The A17 has no screen for that");
+            }
+        }));
+        live.add(() -> own.say("Use your own sound", LinkService.soundSays.isEmpty() ? "An MP3 from this phone. The Nokia plays its first seconds" : LinkService.soundSays));
+        row(c, "Use the Arabic-style tune", "The one in the app", () -> with(s -> s.sound("", new byte[0])));
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent i) {
+        super.onActivityResult(code, result, i);
+        if (code != 5 || result != RESULT_OK || i == null || i.getData() == null) return;
+        Uri file = i.getData();
+        new Thread(() -> {
+            String trouble = null;
+            Sound sound = null;
+            try (java.io.InputStream in = getContentResolver().openInputStream(file)) {
+                sound = Sound.read(in);
+                if (sound == null) trouble = "The Nokia can't play that kind. Choose an MP3";
+            } catch (IOException | RuntimeException e) {
+                trouble = "Couldn't read that file";
+            }
+            String t = trouble;
+            Sound s = sound;
+            runOnUiThread(() -> {
+                if (t != null) toast(t);
+                else with(l -> l.sound(s.kind, s.file));
+            });
+        }).start();
     }
 
     private void reminder() {

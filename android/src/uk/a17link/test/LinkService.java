@@ -279,6 +279,8 @@ public class LinkService extends Service implements Session.Host {
         main.post(() -> {
             tellSetup();
             tellBattery(true);
+            tellTimer();
+            if (timerLeft() == 0) ringOld.run();
             tellNews();
             Notes.again();
             Calls.again();
@@ -395,6 +397,80 @@ public class LinkService extends Service implements Session.Host {
         nm.createNotificationChannel(new NotificationChannel("battery", "Nokia's battery is low", NotificationManager.IMPORTANCE_DEFAULT));
         nm.notify(LOW_NOTE, new Notification.Builder(this, "battery").setSmallIcon(android.R.drawable.ic_lock_idle_low_battery)
             .setContentTitle("Charge the Nokia").setContentText("Its battery is at " + percent + "%").setAutoCancel(true).build());
+    }
+
+    // ---- The timer that rings the Nokia ----
+
+    /** When it rings, by elapsedRealtime. It outlives the service, which Android may restart. */
+    private static volatile long timerEnd;
+    private static volatile boolean timerTold = true, timerKept;
+    static volatile String soundSays = "";
+
+    static int timerLeft() {
+        long end = timerEnd;
+        return end == 0 ? -1 : (int) Math.max(0, (end - SystemClock.elapsedRealtime() + 999) / 1000);
+    }
+
+    /** Whether the Nokia counts by itself, so that the link may drop. */
+    static boolean timerKept() { return timerKept; }
+
+    /** Versions before 1.7 of the Nokia app know no timer, so this phone has to ring them. */
+    static boolean knowsTimer(Context c) {
+        String[] v = Results.nokiaVersion(c).split("\\.");
+        int big = Wire.number(v[0], 0);
+        return big > 1 || big == 1 && v.length > 1 && Wire.number(v[1], 0) >= 7;
+    }
+
+    void timer(int seconds) {
+        timerEnd = seconds <= 0 ? 0 : SystemClock.elapsedRealtime() + seconds * 1000L;
+        timerKept = false;
+        timerTold = false;
+        tellTimer();
+        main.removeCallbacks(ringOld);
+        if (seconds > 0) main.postDelayed(ringOld, seconds * 1000L);
+        else if (nokiaRings) ringNokia(false);
+    }
+
+    /** Also after a new link, for a timer that was set without one. */
+    private void tellTimer() {
+        if (timerTold || !isLinked() || !knowsTimer(this)) return;
+        timerTold = true;
+        int left = timerLeft();
+        quietly(Wire.TIMER, Wire.fields(new String[] {"" + (left < 0 ? 0 : Math.max(1, left)), Setup.plain(Setup.caller(this))}));
+    }
+
+    private final Runnable ringOld = () -> {
+        if (timerEnd == 0) return;
+        if (knowsTimer(this) && timerTold) {
+            timerEnd = 0;
+            return;
+        }
+        if (!isLinked()) {
+            Results.log(this, "Timer: it ended without a link");
+            return; // It rings as soon as there is one again.
+        }
+        timerEnd = 0;
+        timerTold = true;
+        ringNokia(true);
+    };
+
+    @Override public void timer(String how) {
+        int left = Wire.number(how, -1);
+        if (left >= 0) {
+            timerEnd = SystemClock.elapsedRealtime() + left * 1000L;
+            timerKept = true;
+        } else if (how.equals("rang")) {
+            timerEnd = 0;
+            Results.log(this, "Timer: the Nokia rang");
+        } else if (!how.equals("off")) {
+            soundSays = how.equals("sound") ? "The Nokia has it" : how;
+            if (!how.equals("sound")) Results.log(this, "Timer: " + how);
+        }
+    }
+
+    void sound(String kind, byte[] file) {
+        soundSays = "Sending it to the Nokia";
+        post(s -> s.send(Wire.SOUND, Wire.pair(kind, file)));
     }
 
     boolean nokiaRings() { return isLinked() && nokiaRings; }

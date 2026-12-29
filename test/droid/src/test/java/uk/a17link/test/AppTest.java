@@ -733,4 +733,38 @@ public class AppTest {
         assertEquals("Yes", f[18]);
         assertEquals("", f[0]);
     }
+
+    @Test public void setsTheFakeCall() throws Exception {
+        LinkService s = Robolectric.buildService(LinkService.class).get();
+        LinkService.live = s;
+        s.timer(300);
+        assertTrue(LinkService.timerLeft() > 295 && LinkService.timerLeft() <= 300);
+        assertFalse(LinkService.timerKept());
+        ((link.Session.Host) s).timer("290");
+        assertTrue(LinkService.timerKept());
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        java.lang.reflect.Method go = MainActivity.class.getDeclaredMethod("go", String.class);
+        go.setAccessible(true);
+        go.invoke(a, "Fake call");
+        settle();
+        draw(a, "fake-running");
+        assertTrue(words(page(a)), words(page(a)).contains("Fake call in 4:"));
+        s.timer(0);
+        assertEquals(-1, LinkService.timerLeft());
+        settle();
+        draw(a, "fake-page");
+        assertTrue(words(page(a)), words(page(a)).contains("Who is calling"));
+        LinkService.live = null;
+    }
+
+    @Test public void cutsASoundToSize() throws Exception {
+        byte[] b = new byte[600000];
+        b[0] = 'I'; b[1] = 'D'; b[2] = '3'; b[8] = 2; // A label of 256 bytes
+        b[266] = (byte) 255; b[267] = (byte) 251;
+        Sound s = Sound.read(new java.io.ByteArrayInputStream(b));
+        assertEquals("audio/mpeg", s.kind);
+        assertEquals(Sound.MOST, s.file.length);
+        assertEquals((byte) 251, s.file[1]);
+        assertNull(Sound.read(new java.io.ByteArrayInputStream("not a sound at all".getBytes())));
+    }
 }

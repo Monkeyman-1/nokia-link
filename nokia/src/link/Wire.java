@@ -37,6 +37,7 @@ public final class Wire {
     public static final int FOUND = 'u';    // someone has stopped the Nokia's ringing
     public static final int CONTROL = 'd';  // text: which of the A17's controls to press
     public static final int LENS = 'K';     // text: "on", "off", "next" for the next picture, "png" if it can't show the usual kind, "photo" or "flip"
+    public static final int TIMER_SAYS = 'y'; // text: seconds left on the timer, "rang", "off", or "sound" when it has kept one
 
     // A17 to Nokia
     public static final int PONG = 'Q';     // text: number
@@ -76,6 +77,8 @@ public final class Wire {
     public static final int CONTROLS = 'o';
     public static final int FRAME = 'J';    // a picture from the A17's camera
     public static final int LENS_SAYS = 'j'; // text: how the A17's camera is doing, or empty
+    public static final int TIMER = 'T';    // fields: in how many seconds to ring, or 0 for never, and who to show as calling
+    public static final int SOUND = 'x';    // the timer's own ringtone. Text: its kind, such as audio/mpeg. Then the file. Empty for the usual one
 
     public static final int MAX = 400000;
 

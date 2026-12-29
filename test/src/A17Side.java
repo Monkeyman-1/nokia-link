@@ -43,6 +43,8 @@ public class A17Side {
                 if (l.equals("call")) s.send(Wire.CALL, "Sam");
                 if (l.equals("incall")) s.send(Wire.IN_CALL, "Sam");
                 if (l.equals("ring")) s.send(Wire.RING, "on");
+                if (l.startsWith("timer ")) s.send(Wire.TIMER, Wire.fields(new String[] {l.substring(6), "Mum"}));
+                if (l.equals("sound")) s.send(Wire.SOUND, Wire.pair("audio/mpeg", new byte[200000]));
                 if (l.equals("controls")) s.send(Wire.CONTROLS, Wire.fields(new String[] {"torch", "Torch", "Off", "quiet", "Silent", "On"}));
                 if (l.equals("callend")) s.send(Wire.CALL_END, "");
                 if (l.equals("drop")) s.close();
@@ -73,6 +75,7 @@ public class A17Side {
             public void find(boolean r) { log("FIND " + r); }
             public void nokiaBattery(int p) { log("BATTERY " + p); }
             public void found() { log("FOUND"); }
+            public void timer(String t) { log("TIMER " + t); }
             public void remind(String t) { log("REMIND " + t); s.send(Wire.REMIND_CHECK, Wire.fields(new String[] {t, "Call the dentist about the appointment", "202612311500"})); }
             public void saveReminder(String t, String at) { log("SAVE " + t + " " + at); s.send(Wire.REPLY, "Saved in your A17's calendar.\n\n" + t); }
             public void lens(String t) { log("LENS " + t); if (t.equals("on") || t.equals("next") && shown++ < 3) { s.send(Wire.LENS_SAYS, ""); s.send(Wire.FRAME, scene()); }

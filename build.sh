@@ -8,12 +8,12 @@ J21=/usr/lib/jvm/java-21-openjdk-amd64/bin
 SDK=lib/android-all-16-robolectric-13921718.jar
 RES=lib/android-all-10-robolectric-5803371.jar
 MIDP=lib/cldcapi11-2.0.4.jar:lib/midpapi20-2.0.4.jar:lib/microemu-jsr-135-2.0.4.jar:lib/jsr82.jar
-V=1.6.0
-CODE=17
+V=1.7.0
+CODE=18
 # Raise this when Shell.java, the manifest or res changes. The A17 then needs a real install instead of a restart.
 SHELL_CODE=3
 # Only raise this when the Nokia app itself changes, because the Nokia has to be updated by hand.
-NOKIA=1.5.1
+NOKIA=1.7.0
 # Where the A17 app looks for updates. Empty means it doesn't look.
 UPDATES=${UPDATES:-}
 rm -rf build; mkdir -p build/n build/n2 build/a out
@@ -36,7 +36,7 @@ Nokia-MIDlet-Category: Application
 MicroEdition-Configuration: CLDC-1.1
 MicroEdition-Profile: MIDP-2.0
 M
-cp nokia/res/*.png build/n/
+cp nokia/res/*.png nokia/res/alarm.mid nokia/res/babble.wav build/n/
 $J8/jar cfm build/raw.jar build/m.txt -C build/n .
 proguard -injars build/raw.jar -outjars build/A17LinkTest.jar -libraryjars $MIDP:build/pim \
   -microedition -target 1.3 -dontobfuscate -dontoptimize -dontnote -keep 'public class link.App' > build/proguard.txt

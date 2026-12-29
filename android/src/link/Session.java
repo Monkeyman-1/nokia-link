@@ -27,6 +27,8 @@ public final class Session {
         void nokiaBattery(int percent);
         /** Someone stopped the Nokia's ringing. */
         void found();
+        /** How the Nokia's timer is doing, as in Wire.TIMER_SAYS. */
+        void timer(String how);
         void replyTo(int message, String text);
         void clearMessages();
         /** The Nokia wants fresh weather or calendar. */
@@ -82,6 +84,7 @@ public final class Session {
                     }
                     case Wire.NOKIA_BATTERY: host.nokiaBattery(Wire.number(w.text(), -1)); break;
                     case Wire.FOUND: host.found(); break;
+                    case Wire.TIMER_SAYS: host.timer(w.text()); break;
                     case Wire.LENS: host.lens(w.text()); break;
                     case Wire.REPLY_TO: {
                         String[] f = Wire.split(w.text(), 2);

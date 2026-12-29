@@ -23,6 +23,11 @@ final class Setup {
         return Math.min(9, n);
     }
 
+    /** Who the pretend call is from. */
+    static String caller(Context c) { return c.getSharedPreferences("nokia", 0).getString("caller", "Mum"); }
+
+    static void caller(Context c, String who) { c.getSharedPreferences("nokia", 0).edit().putString("caller", who.trim()).apply(); }
+
     static boolean lowAlert(Context c) { return c.getSharedPreferences("nokia", 0).getBoolean("low", true); }
 
     static void lowAlert(Context c, boolean on) { c.getSharedPreferences("nokia", 0).edit().putBoolean("low", on).apply(); }
