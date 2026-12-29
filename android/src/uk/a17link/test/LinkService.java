@@ -464,6 +464,9 @@ public class LinkService extends Service implements Session.Host {
         if (left >= 0) {
             timerEnd = SystemClock.elapsedRealtime() + left * 1000L;
             timerKept = true;
+            // Clears it here even if the Nokia's word that it rang gets lost.
+            main.removeCallbacks(ringOld);
+            main.postDelayed(ringOld, left * 1000L + 2000);
         } else if (how.equals("rang")) {
             timerEnd = 0;
             Results.log(this, "Timer: the Nokia rang");

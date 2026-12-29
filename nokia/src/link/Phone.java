@@ -265,7 +265,11 @@ final class Phone implements Runnable, DiscoveryListener {
                 say("Calling the A17");
                 String url = address + (secure ? ";authenticate=true;encrypt=true;master=false"
                     : ";authenticate=false;encrypt=false;master=false");
-                talk((StreamConnection) Connector.open(url));
+                if (!talk((StreamConnection) Connector.open(url))) {
+                    // After a restart of the A17 app, something else may have its old channel, and that hangs up.
+                    address = null;
+                    throw new IOException("cut off");
+                }
                 fails = 0;
             } catch (SecurityException e) {
                 say("Bluetooth was not allowed");
@@ -312,11 +316,13 @@ final class Phone implements Runnable, DiscoveryListener {
 
     private volatile String doorOpen = "not yet";
 
-    private void talk(StreamConnection c) {
+    /** False if the other end never said anything, so that it may not be our app. */
+    private boolean talk(StreamConnection c) {
         if (!claim(c)) {
             try { c.close(); } catch (IOException e) { }
-            return;
+            return true;
         }
+        boolean linked = false;
         try {
             DataInputStream i = c.openDataInputStream();
             in = i;
@@ -325,7 +331,7 @@ final class Phone implements Runnable, DiscoveryListener {
             out = o;
             Wire first = Wire.read(i);
             linkedAt = System.currentTimeMillis();
-            linkedYet = true;
+            linkedYet = linked = true;
             links++;
             if (address != null) save(ADDRESS, address);
             say("Linked to the A17");
@@ -342,6 +348,7 @@ final class Phone implements Runnable, DiscoveryListener {
             ended();
             synchronized (this) { busy = false; }
         }
+        return linked;
     }
 
     private static String message(Throwable e) {

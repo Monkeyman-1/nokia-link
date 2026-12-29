@@ -48,6 +48,7 @@ public class A17Side {
                 if (l.equals("controls")) s.send(Wire.CONTROLS, Wire.fields(new String[] {"torch", "Torch", "Off", "quiet", "Silent", "On"}));
                 if (l.equals("callend")) s.send(Wire.CALL_END, "");
                 if (l.equals("drop")) s.close();
+                if (l.equals("moved")) moved(n);
                 if (l.equals("mute")) out2.muted = true;
                 if (l.equals("quit")) System.exit(0);
             } } catch (Exception e) { e.printStackTrace(); }
@@ -61,8 +62,18 @@ public class A17Side {
             }
             return;
         }
-        while (true) open(n.acceptAndOpen());
+        try { while (true) open(n.acceptAndOpen()); } catch (IOException e) { log("closed"); }
     }
+    /** The app restarts, and something else gets its old channel, which hangs up on everyone. */
+    static void moved(StreamConnectionNotifier n) throws Exception {
+        n.close(); s.close();
+        StreamConnectionNotifier other = (StreamConnectionNotifier) Connector.open("btspp://localhost:0000111f00001000800000805f9b34fb;name=Something else");
+        StreamConnectionNotifier app = (StreamConnectionNotifier) Connector.open("btspp://localhost:" + Wire.UUID + ";name=A17 Link test");
+        log("was " + url(n) + ", other " + url(other) + ", app " + url(app));
+        new Thread(() -> { while (true) try { StreamConnection c = other.acceptAndOpen(); log("something else hung up"); InputStream i = c.openInputStream(); i.read(); i.close(); c.close(); } catch (IOException e) { log("something else: " + e.getMessage()); try { Thread.sleep(200); } catch (InterruptedException x) { } } }).start();
+        new Thread(() -> { try { while (true) open(app.acceptAndOpen()); } catch (IOException e) { } }).start();
+    }
+    static String url(StreamConnectionNotifier n) { try { return LocalDevice.getLocalDevice().getRecord(n).getConnectionURL(0, false).replaceAll(";.*", ""); } catch (Exception e) { return "closed"; } }
     static void open(StreamConnection c) throws IOException {
         InputStream i = c.openInputStream();
         Muted o = new Muted(c.openOutputStream());

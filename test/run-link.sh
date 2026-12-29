@@ -35,6 +35,9 @@ elif [ "$1" = redial ]; then
   # Hung up, it calls once more and then never again. Answered, it doesn't.
   sleep 6; a setup; a "timer 2 again"; sleep 4; n shot y0-first; n key -7; sleep 2; n shot y1-between; sleep 5; n shot y2-second; n key -7; sleep 7; n shot y3-over
   a "timer 2 again"; sleep 4; n key -6; sleep 1; n key -5; sleep 7; n shot y4-answered-over
+elif [ "$1" = moved ]; then
+  # The A17's app comes back on another channel, and something else answers on the old one.
+  sleep 6; a moved; sleep 28; n shot x0-linked-again
 elif [ "$1" = calls ]; then
   sleep 6; a call; sleep 1; n shot c0-ringing; n key -6; n key -5; sleep 1; a incall; sleep 1; n shot c1-talking; n key -5; sleep 1; n shot c2-hung-up
   a call; sleep 1; n key -6; a incall; sleep 1; n red; sleep 3

@@ -757,6 +757,10 @@ public class AppTest {
         LinkService.live = null;
         android.content.SharedPreferences p = a.getSharedPreferences("nokia", 0);
         p.edit().putString("version", "1.7.0").commit();
+        set(s, "timerTold", true);
+        ((link.Session.Host) s).timer("5");
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(8));
+        assertEquals(-1, LinkService.timerLeft());
         assertTrue(LinkService.knowsTimer(a) && !LinkService.knowsCallAgain(a));
         p.edit().putString("version", "1.7.1").commit();
         assertTrue(LinkService.knowsCallAgain(a));

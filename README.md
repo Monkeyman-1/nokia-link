@@ -15,7 +15,7 @@ Two small apps that make a Nokia 6303i classic a companion for a Samsung Galaxy 
 ## Building
 
 1. `./setup.sh` once.
-2. `UPDATES=https://raw.githubusercontent.com/Monkeyman-1/nokia-link/main/download/ KEYS=<folder> ./build.sh`
+2. `KEYS=<folder> ./build.sh`
 
 `KEYS` is a folder with `key.jks` and `password.txt`. It is kept outside this repository and must never be
 added to it. The A17 only accepts updates signed with the same key.
@@ -28,7 +28,7 @@ To release, raise `V` and `CODE` in `build.sh` (and `NOKIA` if the Nokia app cha
 ## Tests
 
 - `test/check.sh` checks replacing the app on the Nokia (against a pretend phone), the gym timer's counting, the checklists, and that copying into the Nokia's calendar never touches its owner's own entries
-- `test/run-link.sh`, and the same with `calls`, `messages`, `camera`, `tools`, `news`, `plan`, `gym`, `exit`, `timer`, `redial`, `drops`, `silent` or `reverse`, runs the real Nokia app in an emulator
+- `test/run-link.sh`, and the same with `calls`, `messages`, `camera`, `tools`, `news`, `plan`, `gym`, `exit`, `timer`, `redial`, `moved`, `drops`, `silent` or `reverse`, runs the real Nokia app in an emulator
   against the A17's link code, over emulated Bluetooth. Run them one at a time.
 - `test/droid/run.sh` runs the A17 app in a simulated Android 16. Its `lib/` comes from
   `mvn dependency:copy-dependencies -DoutputDirectory=lib` in that folder. `stubs/` stands in for two
