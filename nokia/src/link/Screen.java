@@ -370,16 +370,18 @@ final class Screen extends Canvas implements CommandListener {
     private volatile boolean timeIsUp; // it rings for the timer, not to be found
 
     /** The timer has ended, and a pretend call comes in. False if that has to wait. */
-    boolean timeUp(String who) {
+    boolean timeUp(String who, boolean again) {
         if (view == BABBLE || !rung()) return false;
         phone.silence();
         caller = who.length() == 0 ? "Unknown number" : who;
+        callsAgain = again;
         timeIsUp = true;
         repaint();
         return true;
     }
 
     private volatile String caller = "";
+    private volatile boolean callsAgain; // if it is hung up without an answer
     private volatile long babbleSince;
 
     private void hangUpBabble() {
@@ -446,7 +448,10 @@ final class Screen extends Canvas implements CommandListener {
                 babbleSince = System.currentTimeMillis();
                 show(BABBLE);
                 phone.babble();
-            } else if (k == RIGHT) hangUpBabble();
+            } else if (k == RIGHT) {
+                hangUpBabble();
+                if (callsAgain) phone.callAgain(caller);
+            }
             return;
         }
         if (view == BABBLE) {

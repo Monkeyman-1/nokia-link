@@ -77,7 +77,7 @@ public final class Wire {
     public static final int CONTROLS = 'o';
     public static final int FRAME = 'J';    // a picture from the A17's camera
     public static final int LENS_SAYS = 'j'; // text: how the A17's camera is doing, or empty
-    public static final int TIMER = 'T';    // fields: in how many seconds to ring, or 0 for never, and who to show as calling
+    public static final int TIMER = 'T';    // fields: in how many seconds to ring, or 0 for never, who to show as calling, and 1 to call again after a hang-up
     public static final int SOUND = 'x';    // the timer's own ringtone. Text: its kind, such as audio/mpeg. Then the file. Empty for the usual one
 
     public static final int MAX = 400000;

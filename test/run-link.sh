@@ -31,6 +31,10 @@ elif [ "$1" = timer ]; then
   # It rings without the link, waits for a call to end, and plays the A17's own sound once it has one.
   sleep 6; a setup; a "timer 3"; sleep 1; n shot z0-counting; a call; sleep 4; n shot z1-call-first; a callend; sleep 2; n shot z2-rings-after; n key -6; sleep 2; n shot z2-talking; n key -5; a "timer 60"; sleep 1; a "timer 0"; sleep 1; n shot z3-off
   a "timer 6"; sleep 1; a mute; sleep 7; n shot z4-rings; n key -7; sleep 1; n shot z5-stopped
+elif [ "$1" = redial ]; then
+  # Hung up, it calls once more and then never again. Answered, it doesn't.
+  sleep 6; a setup; a "timer 2 again"; sleep 4; n shot y0-first; n key -7; sleep 2; n shot y1-between; sleep 5; n shot y2-second; n key -7; sleep 7; n shot y3-over
+  a "timer 2 again"; sleep 4; n key -6; sleep 1; n key -5; sleep 7; n shot y4-answered-over
 elif [ "$1" = calls ]; then
   sleep 6; a call; sleep 1; n shot c0-ringing; n key -6; n key -5; sleep 1; a incall; sleep 1; n shot c1-talking; n key -5; sleep 1; n shot c2-hung-up
   a call; sleep 1; n key -6; a incall; sleep 1; n red; sleep 3

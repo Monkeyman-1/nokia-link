@@ -415,10 +415,15 @@ public class LinkService extends Service implements Session.Host {
     static boolean timerKept() { return timerKept; }
 
     /** Versions before 1.7 of the Nokia app know no timer, so this phone has to ring them. */
-    static boolean knowsTimer(Context c) {
+    static boolean knowsTimer(Context c) { return nokiaHas(c, 10700); }
+
+    static boolean knowsCallAgain(Context c) { return nokiaHas(c, 10701); }
+
+    private static boolean nokiaHas(Context c, int least) {
         String[] v = Results.nokiaVersion(c).split("\\.");
-        int big = Wire.number(v[0], 0);
-        return big > 1 || big == 1 && v.length > 1 && Wire.number(v[1], 0) >= 7;
+        int n = 0;
+        for (int i = 0; i < 3; i++) n = n * 100 + (i < v.length ? Wire.number(v[i], 0) : 0);
+        return n >= least;
     }
 
     void timer(int seconds) {
@@ -436,7 +441,7 @@ public class LinkService extends Service implements Session.Host {
         if (timerTold || !isLinked() || !knowsTimer(this)) return;
         timerTold = true;
         int left = timerLeft();
-        quietly(Wire.TIMER, Wire.fields(new String[] {"" + (left < 0 ? 0 : Math.max(1, left)), Setup.plain(Setup.caller(this))}));
+        quietly(Wire.TIMER, Wire.fields(new String[] {"" + (left < 0 ? 0 : Math.max(1, left)), Setup.plain(Setup.caller(this)), Setup.callsAgain(this) ? "1" : ""}));
     }
 
     private final Runnable ringOld = () -> {

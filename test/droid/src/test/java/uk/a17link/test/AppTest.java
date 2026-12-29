@@ -755,6 +755,19 @@ public class AppTest {
         draw(a, "fake-page");
         assertTrue(words(page(a)), words(page(a)).contains("Who is calling"));
         LinkService.live = null;
+        android.content.SharedPreferences p = a.getSharedPreferences("nokia", 0);
+        p.edit().putString("version", "1.7.0").commit();
+        assertTrue(LinkService.knowsTimer(a) && !LinkService.knowsCallAgain(a));
+        p.edit().putString("version", "1.7.1").commit();
+        assertTrue(LinkService.knowsCallAgain(a));
+        p.edit().putString("version", "1.5.1").commit();
+        assertFalse(LinkService.knowsTimer(a));
+        Setup.callsAgain(a, true);
+        MainActivity h = Robolectric.buildActivity(MainActivity.class).setup().get();
+        settle();
+        draw(h, "fake-home");
+        assertTrue(words(page(h)), words(page(h)).startsWith("A17 Link|Fake call in|"));
+        Setup.callsAgain(a, false);
     }
 
     @Test public void cutsASoundToSize() throws Exception {

@@ -221,6 +221,7 @@ public class MainActivity extends Activity {
     }
 
     private void home() {
+        timerCard(true);
         LinearLayout todo = look.card(page);
         Look.Row first = row(todo, "", "", this::firstThing);
         live.add(() -> {
@@ -253,8 +254,6 @@ public class MainActivity extends Activity {
             state.setText(s == null ? "The link is stopped" : s.isLinked() ? "Linked" : "Not linked. Open A17 Link on the Nokia");
             find.setText(s != null && s.nokiaRings() ? "Stop the ringing" : "Find my Nokia");
         });
-
-        timerCard(true);
 
         // Now and in an hour
         LinearLayout day = look.card(page);
@@ -602,6 +601,13 @@ public class MainActivity extends Activity {
             if (home) go(TIMER);
             else askMinutes();
         });
+        LinearLayout more = look.column();
+        c.addView(more, look.room(0));
+        look.toggle(more, "If I hang up, call again after 5 s", Setup.callsAgain(this), yes -> {
+            Setup.callsAgain(this, yes);
+            refresh();
+        });
+        TextView old = look.text(more, "This needs the new app on the Nokia. Press the gear, then Update the app on the Nokia", 15, Look.SOFT, false);
         Button stop = look.button(c, "Cancel the call", v -> {
             LinkService s = LinkService.live;
             if (s != null) s.timer(0);
@@ -617,6 +623,8 @@ public class MainActivity extends Activity {
                 : linked ? "Keep the two phones near each other" : "Not linked, so it can't ring yet");
             below.setVisibility(below.getText().length() == 0 ? View.GONE : View.VISIBLE);
             set.setVisibility(left < 0 ? View.VISIBLE : View.GONE);
+            more.setVisibility(left < 0 ? View.VISIBLE : View.GONE);
+            old.setVisibility(Setup.callsAgain(this) && !LinkService.knowsCallAgain(this) ? View.VISIBLE : View.GONE);
             stop.setVisibility(left < 0 ? View.GONE : View.VISIBLE);
         });
     }

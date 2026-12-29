@@ -69,9 +69,9 @@ final class Phone implements Runnable, DiscoveryListener {
         // The time is kept, so closing the app by accident doesn't lose the timer.
         String t = load(TIMER);
         if (t != null && t.length() > 0) try {
-            String[] f = Wire.split(t, 2);
+            String[] f = Wire.split(t, 3);
             long end = Long.parseLong(f[0]);
-            if (System.currentTimeMillis() - end < 10 * 60000L) timer(end, f[1]);
+            if (System.currentTimeMillis() - end < 10 * 60000L) timer(end, f[1], f[2].equals("1"));
         } catch (NumberFormatException e) { }
     }
 
@@ -87,9 +87,9 @@ final class Phone implements Runnable, DiscoveryListener {
         return end == 0 ? -1 : (int) Math.max(0, (end - System.currentTimeMillis() + 999) / 1000);
     }
 
-    private void timer(final long end, final String who) {
+    private void timer(final long end, final String who, final boolean again) {
         timerEnd = end;
-        save(TIMER, end == 0 ? "" : Wire.fields(new String[] {"" + end, who}));
+        save(TIMER, end == 0 ? "" : Wire.fields(new String[] {"" + end, who, again ? "1" : ""}));
         screen.repaint();
         if (end == 0) return;
         new Thread(new Runnable() {
@@ -97,7 +97,7 @@ final class Phone implements Runnable, DiscoveryListener {
                 while (running && timerEnd == end) {
                     long left = end - System.currentTimeMillis();
                     if (left <= 0) {
-                        if (screen.timeUp(who)) break; // Otherwise there is a call or a recording, and it waits for that.
+                        if (screen.timeUp(who, again)) break; // Otherwise there is a call or a recording, and it waits for that.
                         left = 1000;
                     }
                     pause((int) Math.min(left, 1000));
@@ -112,6 +112,12 @@ final class Phone implements Runnable, DiscoveryListener {
                 if (screen.timeIsUp()) silence(); // It rang long enough. The screen stays, to show that it did.
             }
         }).start();
+    }
+
+    /** The same caller, once more. */
+    void callAgain(String who) {
+        timer(System.currentTimeMillis() + 5000, who, false);
+        sendLater(Wire.TIMER_SAYS, "5");
     }
 
     /** Keeps the A17's sound for the timer, or goes back to the usual one. */
@@ -396,10 +402,10 @@ final class Phone implements Runnable, DiscoveryListener {
                 else sendLater(Wire.FOUND);
                 break;
             case Wire.TIMER: {
-                String[] f = Wire.split(w.text(), 2);
+                String[] f = Wire.split(w.text(), 3);
                 int seconds = Wire.number(f[0], 0);
                 if (seconds <= 0) screen.found();
-                timer(seconds <= 0 ? 0 : System.currentTimeMillis() + seconds * 1000L, f[1]);
+                timer(seconds <= 0 ? 0 : System.currentTimeMillis() + seconds * 1000L, f[1], f[2].equals("1"));
                 sendLater(Wire.TIMER_SAYS, seconds <= 0 ? "off" : "" + seconds);
                 break;
             }
