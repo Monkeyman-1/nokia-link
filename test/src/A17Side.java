@@ -44,6 +44,7 @@ public class A17Side {
                 if (l.equals("incall")) s.send(Wire.IN_CALL, "Sam");
                 if (l.equals("ring")) s.send(Wire.RING, "on");
                 if (l.startsWith("timer ")) s.send(Wire.TIMER, Wire.fields(l.endsWith("again") ? new String[] {l.substring(6, l.indexOf(' ', 6)), "Mum", "1"} : new String[] {l.substring(6), "Mum"}));
+                if (l.equals("tones")) s.send(Wire.TIMER, Wire.fields(new String[] {"2", "Mum", "", "1"}));
                 if (l.equals("sound")) s.send(Wire.SOUND, Wire.pair("audio/mpeg", new byte[200000]));
                 if (l.equals("controls")) s.send(Wire.CONTROLS, Wire.fields(new String[] {"torch", "Torch", "Off", "quiet", "Silent", "On"}));
                 if (l.equals("callend")) s.send(Wire.CALL_END, "");

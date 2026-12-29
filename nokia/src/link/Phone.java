@@ -69,9 +69,9 @@ final class Phone implements Runnable, DiscoveryListener {
         // The time is kept, so closing the app by accident doesn't lose the timer.
         String t = load(TIMER);
         if (t != null && t.length() > 0) try {
-            String[] f = Wire.split(t, 3);
+            String[] f = Wire.split(t, 4);
             long end = Long.parseLong(f[0]);
-            if (System.currentTimeMillis() - end < 10 * 60000L) timer(end, f[1], f[2].equals("1"));
+            if (System.currentTimeMillis() - end < 10 * 60000L) timer(end, f[1], f[2].equals("1"), f[3].equals("1"));
         } catch (NumberFormatException e) { }
     }
 
@@ -87,9 +87,10 @@ final class Phone implements Runnable, DiscoveryListener {
         return end == 0 ? -1 : (int) Math.max(0, (end - System.currentTimeMillis() + 999) / 1000);
     }
 
-    private void timer(final long end, final String who, final boolean again) {
+    private void timer(final long end, final String who, final boolean again, final boolean simple) {
+        simpleTones = simple;
         timerEnd = end;
-        save(TIMER, end == 0 ? "" : Wire.fields(new String[] {"" + end, who, again ? "1" : ""}));
+        save(TIMER, end == 0 ? "" : Wire.fields(new String[] {"" + end, who, again ? "1" : "", simple ? "1" : ""}));
         screen.repaint();
         if (end == 0) return;
         new Thread(new Runnable() {
@@ -116,7 +117,7 @@ final class Phone implements Runnable, DiscoveryListener {
 
     /** The same caller, once more. */
     void callAgain(String who) {
-        timer(System.currentTimeMillis() + 5000, who, false);
+        timer(System.currentTimeMillis() + 5000, who, false, simpleTones);
         sendLater(Wire.TIMER_SAYS, "5");
     }
 
@@ -140,19 +141,91 @@ final class Phone implements Runnable, DiscoveryListener {
         }
     }
 
+    // ---- The pretend call in single tones, as in the gym timer. For when the phone doesn't play the sound files ----
+
+    /** The start of the tune in tune.py: a note, and for how many sixteenths. */
+    private static final byte[] TUNE = {74, 1, 75, 1, 78, 2, 78, 1, 79, 1, 78, 1, 75, 1, 74, 2, 75, 1, 74, 1, 72, 2, 74, 2, 81, 2, 82, 1, 81, 1, 79, 1, 78, 1, 79, 2, 78, 1, 75, 1, 78, 1, 75, 1, 74, 4, 74, 1, 75, 1, 78, 2, 78, 1, 79, 1, 78, 1, 75, 1, 74, 2, 75, 1, 74, 1, 72, 2, 74, 2, 81, 1, 79, 1, 78, 1, 75, 1, 78, 1, 75, 1, 74, 1, 72, 1, 74, 6, 0, 2};
+    private volatile boolean simpleTones;
+    private int toning; // Counts up to stop the tones that play now
+
+    private synchronized boolean tones(int me) { return running && toning == me; }
+
+    private synchronized void tones(final boolean talk) {
+        final int me = ++toning;
+        new Thread(new Runnable() {
+            public void run() {
+                java.util.Random r = new java.util.Random();
+                boolean told = false;
+                for (int i = 0; tones(me); i = (i + 2) % TUNE.length) {
+                    int note, ms, gap;
+                    if (talk) { // Quick jumps, with a breath now and then
+                        note = 62 + Math.abs(r.nextInt() % 20);
+                        ms = 50 + Math.abs(r.nextInt() % 70);
+                        gap = r.nextInt() % 9 == 0 ? 450 : 25;
+                    } else {
+                        note = TUNE[i];
+                        ms = TUNE[i + 1] * 119 - 20;
+                        gap = 20;
+                    }
+                    try {
+                        if (note > 0) Manager.playTone(note, ms, 100);
+                    } catch (Throwable e) {
+                        if (!told) sendLater(Wire.REPORT, "tones: " + message(e));
+                        told = true;
+                    }
+                    pause(ms + gap);
+                }
+            }
+        }).start();
+    }
+
+    /** Goes over to tones if the phone says that a sound plays, but its clock stands still. */
+    private void check(final Player p, final boolean talk) {
+        new Thread(new Runnable() {
+            public void run() {
+                pause(1500);
+                String why;
+                try {
+                    if (p.getState() == Player.CLOSED) return;
+                    long at = p.getMediaTime();
+                    if (p.getState() == Player.STARTED && at != 0) {
+                        sendLater(Wire.REPORT, (talk ? "babble" : "tune") + " plays, at " + at / 1000 + " ms");
+                        return;
+                    }
+                    why = "state " + p.getState() + ", at " + at;
+                } catch (Throwable e) {
+                    why = message(e);
+                }
+                synchronized (Phone.this) {
+                    if (ringer != p) return;
+                    silence();
+                    if (talk || screen.timeIsUp()) tones(talk);
+                }
+                sendLater(Wire.REPORT, (talk ? "babble" : "tune") + " stands still: " + why);
+            }
+        }).start();
+    }
+
     /** Made-up talking, over and over until it hangs up. */
     synchronized void babble() {
         silence();
+        if (simpleTones) {
+            tones(true);
+            return;
+        }
         Player p = null;
         try {
             p = Manager.createPlayer(getClass().getResourceAsStream("/babble.wav"), "audio/x-wav");
             p.realize();
+            p.prefetch();
             loud(p);
             p.setLoopCount(-1);
             p.start();
             ringer = p;
+            check(p, true);
         } catch (Throwable e) {
             if (p != null) p.close();
+            tones(true);
             sendLater(Wire.REPORT, "babble: " + message(e));
         }
     }
@@ -409,10 +482,10 @@ final class Phone implements Runnable, DiscoveryListener {
                 else sendLater(Wire.FOUND);
                 break;
             case Wire.TIMER: {
-                String[] f = Wire.split(w.text(), 3);
+                String[] f = Wire.split(w.text(), 4);
                 int seconds = Wire.number(f[0], 0);
                 if (seconds <= 0) screen.found();
-                timer(seconds <= 0 ? 0 : System.currentTimeMillis() + seconds * 1000L, f[1], f[2].equals("1"));
+                timer(seconds <= 0 ? 0 : System.currentTimeMillis() + seconds * 1000L, f[1], f[2].equals("1"), f[3].equals("1"));
                 sendLater(Wire.TIMER_SAYS, seconds <= 0 ? "off" : "" + seconds);
                 break;
             }
@@ -672,8 +745,11 @@ final class Phone implements Runnable, DiscoveryListener {
 
     private synchronized void ring() {
         if (ringer != null) return;
-        if (screen.timeIsUp()) ringer = tune();
-        if (ringer == null) try {
+        if (screen.timeIsUp()) {
+            ringer = simpleTones ? null : tune();
+            if (ringer == null) tones(false);
+            else check(ringer, false);
+        } else try {
             // Two notes, long enough to be noticed, played over and over.
             byte[] tune = {-2, 1, -3, 30, 84, 8, 79, 8, 84, 8, 79, 8, -1, 16};
             ringer = Manager.createPlayer(Manager.TONE_DEVICE_LOCATOR);
@@ -697,6 +773,7 @@ final class Phone implements Runnable, DiscoveryListener {
     }
 
     synchronized void silence() {
+        toning++;
         if (ringer != null) {
             ringer.close();
             ringer = null;

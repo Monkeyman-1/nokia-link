@@ -31,6 +31,11 @@ final class Setup {
 
     static void callsAgain(Context c, boolean yes) { c.getSharedPreferences("nokia", 0).edit().putBoolean("again", yes).apply(); }
 
+    /** Single tones for the pretend call. On at first, because the sound files were silent on the real Nokia. */
+    static boolean simpleTones(Context c) { return c.getSharedPreferences("nokia", 0).getBoolean("simple", true); }
+
+    static void simpleTones(Context c, boolean yes) { c.getSharedPreferences("nokia", 0).edit().putBoolean("simple", yes).apply(); }
+
     static void caller(Context c, String who) { c.getSharedPreferences("nokia", 0).edit().putString("caller", who.trim()).apply(); }
 
     static boolean lowAlert(Context c) { return c.getSharedPreferences("nokia", 0).getBoolean("low", true); }

@@ -38,6 +38,9 @@ elif [ "$1" = redial ]; then
 elif [ "$1" = moved ]; then
   # The A17's app comes back on another channel, and something else answers on the old one.
   sleep 6; a moved; sleep 28; n shot x0-linked-again
+elif [ "$1" = tones ]; then
+  # The pretend call in single tones, which have to stop with it.
+  sleep 6; a setup; a tones; sleep 5; n shot w0-rings; n key -6; sleep 3; n shot w1-talks; n key -5; sleep 3; n shot w2-over
 elif [ "$1" = calls ]; then
   sleep 6; a call; sleep 1; n shot c0-ringing; n key -6; n key -5; sleep 1; a incall; sleep 1; n shot c1-talking; n key -5; sleep 1; n shot c2-hung-up
   a call; sleep 1; n key -6; a incall; sleep 1; n red; sleep 3

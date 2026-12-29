@@ -665,6 +665,9 @@ public class MainActivity extends Activity {
             look.about(page, "The app on the Nokia is older, so it only rings. Update it for the call, the babble and the Arabic-style tune.");
             return;
         }
+        LinearLayout tones = look.card(page);
+        look.toggle(tones, "Simple tones", Setup.simpleTones(this), yes -> Setup.simpleTones(this, yes));
+        look.text(tones, "The same kind as the gym timer's beeps. Turn it off to try the full tune, the voice or your own sound", 15, Look.SOFT, false);
         Look.Row own = row(c, "Use your own sound", "", () -> with(s -> {
             try {
                 startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), 5);
@@ -673,7 +676,11 @@ public class MainActivity extends Activity {
             }
         }));
         live.add(() -> own.say("Use your own sound", LinkService.soundSays.isEmpty() ? "An MP3 from this phone. The Nokia plays its first seconds" : LinkService.soundSays));
-        row(c, "Use the Arabic-style tune", "The one in the app", () -> with(s -> s.sound("", new byte[0])));
+        row(c, "Use the Arabic-style tune", "The one in the app", () -> with(s -> {
+            Setup.simpleTones(this, false);
+            s.sound("", new byte[0]);
+            show();
+        }));
     }
 
     @Override protected void onActivityResult(int code, int result, Intent i) {
@@ -693,7 +700,11 @@ public class MainActivity extends Activity {
             Sound s = sound;
             runOnUiThread(() -> {
                 if (t != null) toast(t);
-                else with(l -> l.sound(s.kind, s.file));
+                else with(l -> {
+                    Setup.simpleTones(this, false);
+                    l.sound(s.kind, s.file);
+                    show();
+                });
             });
         }).start();
     }

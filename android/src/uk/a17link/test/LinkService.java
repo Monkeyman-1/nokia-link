@@ -441,7 +441,7 @@ public class LinkService extends Service implements Session.Host {
         if (timerTold || !isLinked() || !knowsTimer(this)) return;
         timerTold = true;
         int left = timerLeft();
-        quietly(Wire.TIMER, Wire.fields(new String[] {"" + (left < 0 ? 0 : Math.max(1, left)), Setup.plain(Setup.caller(this)), Setup.callsAgain(this) ? "1" : ""}));
+        quietly(Wire.TIMER, Wire.fields(new String[] {"" + (left < 0 ? 0 : Math.max(1, left)), Setup.plain(Setup.caller(this)), Setup.callsAgain(this) ? "1" : "", Setup.simpleTones(this) ? "1" : ""}));
     }
 
     private final Runnable ringOld = () -> {
